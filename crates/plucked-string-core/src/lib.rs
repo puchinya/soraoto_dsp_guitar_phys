@@ -15,5 +15,6 @@ pub mod pickup_set;
 pub mod player;
 pub mod profile;
 pub mod simd;
+pub mod sound_box;
 pub mod string_wg;
 pub mod strum;

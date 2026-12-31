@@ -127,6 +127,9 @@ pub struct FrettedString<const LEN: usize> {
     y_guard: [f32; GUARD],
     x_guard: [f32; GUARD],
     pos: usize,
+    /// Where the waves turned at the bridge in the last sample: the slot, and how far it was past it.
+    bridge_at: usize,
+    bridge_part: f32,
     clock: u32,
     awake: bool,
     // Wanted state
@@ -202,6 +205,8 @@ impl<const LEN: usize> FrettedString<LEN> {
             y_guard: [0.0; GUARD],
             x_guard: [0.0; GUARD],
             pos: 0,
+            bridge_at: 0,
+            bridge_part: 0.0,
             clock: 0,
             awake: false,
             pitch: 0.0,
@@ -308,6 +313,11 @@ impl<const LEN: usize> FrettedString<LEN> {
 
     pub fn is_awake(&self) -> bool {
         self.awake
+    }
+
+    /// Force in newtons that holds the string at one point for each m/s of a wave.
+    pub fn impedance(&self) -> f32 {
+        0.5 / self.half_admittance
     }
 
     /// Mean square of the waves in (m/s)^2.
@@ -690,6 +700,8 @@ impl<const LEN: usize> FrettedString<LEN> {
             }
         }
         let arrived = self.waves(middle);
+        self.bridge_at = self.pos.wrapping_sub(middle as usize) & Self::MASK;
+        self.bridge_part = middle - (middle as usize) as f32;
         let bridge = [arrived[0] / self.half_admittance, arrived[1] / self.half_admittance];
         let turned = self.pos.wrapping_sub(middle as usize + 1) & Self::MASK;
         Self::add(&mut self.y, &mut self.y_guard, turned, -push.bridge_speed[0]);
@@ -733,6 +745,27 @@ impl<const LEN: usize> FrettedString<LEN> {
         self.level += (0.5 * (ny * ny + nx * nx) * 2.0 - self.level) * self.level_rate;
         self.pos = (self.pos + 1) & Self::MASK;
         bridge
+    }
+
+    /// Moves the bridge in the sample that [`tick`](Self::tick) has just computed, for a body that is solved together with the strings.
+    /// The bridge then feels the force that `tick` returned less [`impedance`](Self::impedance) times this speed. It acts with the same
+    /// weights as the force was read with, so the string never gets more than the bridge gives. Leave [`Push::bridge_speed`] at 0.
+    #[inline]
+    pub fn move_bridge(&mut self, speed: [f32; 2]) {
+        if !self.awake {
+            if abs_f32(speed[0]) + abs_f32(speed[1]) < 1e-7 {
+                return;
+            }
+            self.awake = true;
+            self.clock = 0;
+            self.bridge_at = self.pos.wrapping_sub((0.5 * self.delay[0]) as usize + 1) & Self::MASK;
+        }
+        let (i, j) = (self.bridge_at, self.bridge_at.wrapping_sub(1) & Self::MASK);
+        let (near, far) = (1.0 - self.bridge_part, self.bridge_part);
+        Self::add(&mut self.y, &mut self.y_guard, i, -near * speed[0]);
+        Self::add(&mut self.y, &mut self.y_guard, j, -far * speed[0]);
+        Self::add(&mut self.x, &mut self.x_guard, i, -near * speed[1]);
+        Self::add(&mut self.x, &mut self.x_guard, j, -far * speed[1]);
     }
 
     /// One sample of the contact with `h` at a distance from the bridge. Call it before [`tick`](Self::tick), as long as they are close.

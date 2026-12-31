@@ -1,3 +1,4 @@
+mod acoustic_bass;
 mod bass;
 mod electric;
 mod song_guitardsl;
@@ -1626,6 +1627,11 @@ fn main() {
 
     if args.iter().any(|a| a == "--electric") {
         electric::render_all(out_dir);
+        return;
+    }
+
+    if args.iter().any(|a| a == "--acoustic-bass") {
+        acoustic_bass::render_all(out_dir);
         return;
     }
 
