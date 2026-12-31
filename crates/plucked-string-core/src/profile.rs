@@ -1,7 +1,5 @@
 //! What a string, its excitation and its bridge are made of. The values belong to the crates of the instruments.
 
-pub const STRING_COUNT: usize = 6;
-
 /// Back & side tonewood material selection (ABI parameter ID 36: `body_wood`).
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 #[repr(u8)]
@@ -51,6 +49,8 @@ pub struct StringProfile {
     pub pol_coupling: f32,
     pub bridge_admittance: f32,
     pub wound_factor: f32,
+    /// How loud a finger that leaves the string scrapes over its winding. 0 for a plain string.
+    pub lift_scrape: f32,
     pub relative_gain: f32,
 }
 
@@ -70,6 +70,8 @@ pub struct ExcitationProfile {
     pub pitch_glide_max_cents: f32,
     pub squeak_freq_hz: f32,
     pub squeak_q: f32,
+    /// Nylon strings plucked by the fingers of a classical player, not steel strings.
+    pub nylon: bool,
 }
 
 #[derive(Copy, Clone, Debug)]

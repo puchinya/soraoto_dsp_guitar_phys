@@ -1,5 +1,6 @@
-use plucked_string_core::profile::{BridgeProfile, ExcitationProfile, StringProfile, STRING_COUNT};
+use plucked_string_core::profile::{BridgeProfile, ExcitationProfile, StringProfile};
 
+pub const STRING_COUNT: usize = 6;
 pub const BODY_MODE_COUNT: usize = 24;
 
 #[derive(Copy, Clone, Debug)]

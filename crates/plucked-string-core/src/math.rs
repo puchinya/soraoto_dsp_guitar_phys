@@ -133,6 +133,19 @@ pub fn tanh_f32(x: f32) -> f32 {
     (e - 1.0) / (e + 1.0)
 }
 
+/// Square root for `x >= 0` in freestanding `#![no_std]` (error of a few ulp).
+#[inline]
+pub fn sqrt_f32(x: f32) -> f32 {
+    if x <= 1e-36 {
+        return 0.0;
+    }
+    let mut r = f32::from_bits(0x1fbd_1df5 + (x.to_bits() >> 1));
+    for _ in 0..3 {
+        r = 0.5 * (r + x / r);
+    }
+    r
+}
+
 #[inline]
 pub fn midi_to_hz(midi: f32) -> f32 {
     440.0 * exp2_f32((midi - 69.0) * (1.0 / 12.0))

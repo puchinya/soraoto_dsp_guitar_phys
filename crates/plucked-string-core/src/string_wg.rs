@@ -129,7 +129,7 @@ pub struct GlobalStringParams {
     pub string_material: StringMaterial,
 }
 
-/// One physical guitar string with dual-polarization (vertical y + horizontal x)
+/// One physical string of the acoustic guitar with dual-polarization (vertical y + horizontal x)
 /// digital waveguide, Lagrange 3rd-order fractional delay, dispersion allpass,
 /// pick-position comb excitation, fret/slide squeak, and full guitar articulations.
 #[derive(Clone)]
@@ -356,15 +356,15 @@ pub struct PhysicalString {
 }
 
 impl PhysicalString {
-    pub const fn new(string_index: usize) -> Self {
+    pub const fn new(string_index: usize, open_midi: f32) -> Self {
         // SAFETY: all-zero bytes are a value of this type.
         let mut new: Self = unsafe { core::mem::zeroed() };
-        new.init(string_index);
+        new.init(string_index, open_midi);
         new
     }
 
     /// Makes `self` what `new` returns without a copy on the stack, for hosts with a small one that keep it in static memory.
-    pub const fn init(&mut self, string_index: usize) {
+    pub const fn init(&mut self, string_index: usize, open_midi: f32) {
         // SAFETY: all-zero bytes are a value of this type: numbers, booleans, and enums that have a value 0.
         unsafe { core::ptr::write_bytes(self as *mut Self, 0, 1) };
         self.string_index = string_index;
@@ -375,14 +375,7 @@ impl PhysicalString {
         self.hf_smooth_x = 0.05;
         self.g_smooth_y = 0.995;
         self.g_smooth_x = 0.997;
-        self.open_pitch = match string_index {
-            0 => 64.0,
-            1 => 59.0,
-            2 => 55.0,
-            3 => 50.0,
-            4 => 45.0,
-            _ => 40.0,
-        };
+        self.open_pitch = open_midi;
         self.base_pitch = 64.0;
         self.target_pitch = 64.0;
         self.current_pitch = 64.0;
@@ -966,7 +959,7 @@ impl PhysicalString {
             PickDirection::Auto => p.finger_mix,
         };
 
-        let is_classical_nylon = exc_prof.finger_lpf_hz < 2200.0;
+        let is_classical_nylon = exc_prof.nylon;
 
         // Velocity-dependent hardness & brightness
         let vel_bright = if is_classical_nylon {
@@ -1268,7 +1261,7 @@ impl PhysicalString {
         self.exc_lpf_state2 = 0.0;
     }
 
-    pub fn release(&mut self, release_vel: f32, cc_let_ring: f32) {
+    pub fn release(&mut self, release_vel: f32, cc_let_ring: f32, str_prof: &StringProfile) {
         if !self.active {
             return;
         }
@@ -1282,8 +1275,8 @@ impl PhysicalString {
             // Subtle left-hand finger-lift micro-whisper & damped open-string touch puff ("po")
             // on chord-change releases of fretted strings (C1-smooth raised-cosine -> zero clicks!)
             if self.current_fret > 0 && self.energy_env > 0.012 && rvel > 0.25 {
-                if self.string_index >= 2 && self.energy_env > 0.025 && rvel > 0.35 {
-                    let wound_w = if self.string_index == 2 { 0.55 } else { 1.0 };
+                if str_prof.lift_scrape > 0.0 && self.energy_env > 0.025 && rvel > 0.35 {
+                    let wound_w = str_prof.lift_scrape;
                     let lift_noise = clamp(self.energy_env * 0.9, 0.0, 0.20) * (rvel - 0.30) * wound_w * 0.14;
                     self.squeak_env = clamp(self.squeak_env + lift_noise, 0.0, 0.12);
                     self.squeak_sweep = -0.07;
@@ -2504,7 +2497,7 @@ impl PhysicalString {
         self.phantom_lp_state = sanitize(
             (1.0 - self.phantom_lp_a) * phantom_hp + self.phantom_lp_a * self.phantom_lp_state,
         );
-        let is_nylon_str = exc_prof.finger_lpf_hz < 2200.0;
+        let is_nylon_str = exc_prof.nylon;
         let alloy_phantom = if is_bronze80 { 1.0 + 0.18 * str_prof.wound_factor } else { 1.0 };
         let phantom_gain = (if is_nylon_str { 0.018 } else { 0.042 })
             * (0.55 + 0.55 * str_prof.wound_factor)
