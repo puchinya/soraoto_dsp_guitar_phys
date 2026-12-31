@@ -1,6 +1,7 @@
 mod acoustic_bass;
 mod bass;
 mod electric;
+mod mandolin;
 mod song_guitardsl;
 mod ukulele;
 mod upright_bass;
@@ -1639,6 +1640,11 @@ fn main() {
 
     if args.iter().any(|a| a == "--upright-bass") {
         upright_bass::render_all(out_dir);
+        return;
+    }
+
+    if args.iter().any(|a| a == "--mandolin") {
+        mandolin::render_all(out_dir);
         return;
     }
 

@@ -371,6 +371,14 @@ impl<const LEN: usize> StringPlayer<LEN> {
         }
     }
 
+    /// Plucks the note that sounds once more, as in a tremolo: what the fretting hand does goes on.
+    pub fn pluck_again(&mut self, n: &Note, h: &Hands, rng: &mut Rng) {
+        let hand = (self.drift, self.bend, self.bend_target, self.vibrato, self.vibrato_target, self.pressure);
+        self.start(n, h, rng);
+        (self.drift, self.bend, self.bend_target, self.vibrato, self.vibrato_target, self.pressure) = hand;
+        self.tune();
+    }
+
     /// Tells the string its new length.
     fn tune(&mut self) {
         self.string.note(self.base_pitch + self.slide_offset + self.drift + self.bend, self.stop + self.slide_offset);

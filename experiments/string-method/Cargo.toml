@@ -12,6 +12,7 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 ukulele-core = { path = "../../crates/ukulele-core" }
+mandolin-core = { path = "../../crates/mandolin-core" }
 upright-bass-core = { path = "../../crates/upright-bass-core" }
 acoustic-bass-core = { path = "../../crates/acoustic-bass-core" }
 electric-bass-core = { path = "../../crates/electric-bass-core" }

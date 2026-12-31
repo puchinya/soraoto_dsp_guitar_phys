@@ -9,6 +9,7 @@ members = [
     "crates/acoustic-bass-core",
     "crates/upright-bass-core",
     "crates/ukulele-core",
+    "crates/mandolin-core",
     "crates/guitar-phys-wasm",
     "crates/guitar-phys-cli",
 ]
