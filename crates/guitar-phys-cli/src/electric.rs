@@ -36,7 +36,7 @@ fn play(mut t: Timeline, model: Model, params: &[(P, f32)], sec: f32) -> Vec<f32
 
 /// A stand-in for the amplifier that follows in a real session: input stage, two stages of drive at four times the rate, and the
 /// roll-off of a closed cabinet. It is no part of the instrument.
-fn amp(x: &[f32], drive: f32) -> Vec<f32> {
+pub(crate) fn amp(x: &[f32], drive: f32, low_cut_hz: f32) -> Vec<f32> {
     let sr = SAMPLE_RATE;
     let pole = |f: f32, rate: f32| 1.0 - (-std::f32::consts::TAU * f / rate).exp();
     let (mut low, mut last, mut mid, mut dc) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
@@ -46,7 +46,7 @@ fn amp(x: &[f32], drive: f32) -> Vec<f32> {
     let mut out: Vec<f32> = x
         .iter()
         .map(|v| {
-            low += (v - low) * pole(if drive > 5.0 { 130.0 } else { 50.0 }, sr);
+            low += (v - low) * pole(low_cut_hz, sr);
             let v = v - low;
             for i in 1..=4 {
                 let up = last + (v - last) * i as f32 / 4.0;
@@ -76,7 +76,7 @@ fn amp(x: &[f32], drive: f32) -> Vec<f32> {
     out
 }
 
-fn save(dir: &Path, name: &str, parts: &[Vec<f32>]) {
+pub(crate) fn save(dir: &Path, name: &str, parts: &[Vec<f32>]) {
     let x: Vec<f32> = parts.concat();
     let peak = x.iter().fold(0.0f32, |m, v| m.max(v.abs()));
     write_wav_stereo_16(&dir.join(name), &x, &x).expect("write wav");
@@ -211,21 +211,21 @@ pub(crate) fn render_all(dir: &Path) {
     // All positions of the switch, one after the other.
     let positions: Vec<_> = [1.0, 0.75, 0.5, 0.25, 0.0].iter().map(|p| play(clean(), triple, &[(P::Pickup, *p)], 11.5)).collect();
     save(dir, "e1_triple_single_clean_dry.wav", &positions[..1]);
-    save(dir, "e1_triple_single_clean_amp.wav", &[amp(&positions[0], 1.6)]);
-    save(dir, "e1_triple_single_pickups_amp.wav", &positions.iter().map(|x| amp(&x[..(5.3 * SAMPLE_RATE) as usize], 1.6)).collect::<Vec<_>>());
+    save(dir, "e1_triple_single_clean_amp.wav", &[amp(&positions[0], 1.6, 50.0)]);
+    save(dir, "e1_triple_single_pickups_amp.wav", &positions.iter().map(|x| amp(&x[..(5.3 * SAMPLE_RATE) as usize], 1.6, 50.0)).collect::<Vec<_>>());
     let cut = play(cutting(), triple, &[(P::Pickup, 0.75)], 5.0);
     save(dir, "e2_triple_single_cutting_dry.wav", &[cut.clone()]);
-    save(dir, "e2_triple_single_cutting_amp.wav", &[amp(&cut, 1.8)]);
+    save(dir, "e2_triple_single_cutting_amp.wav", &[amp(&cut, 1.8, 50.0)]);
     let twin = play(clean(), Model::TwinSingle, &[(P::Pickup, 0.0)], 11.5);
     save(dir, "e3_twin_single_clean_dry.wav", &[twin.clone()]);
-    save(dir, "e3_twin_single_crunch_amp.wav", &[amp(&twin, 5.0)]);
+    save(dir, "e3_twin_single_crunch_amp.wav", &[amp(&twin, 5.0, 50.0)]);
     let heavy = play(riff(), Model::Humbucker, &[(P::Pickup, 0.0), (P::PickHardness, 0.8)], 8.5);
     save(dir, "e4_humbucker_riff_dry.wav", &[heavy.clone()]);
-    save(dir, "e4_humbucker_riff_amp.wav", &[amp(&heavy, 45.0)]);
+    save(dir, "e4_humbucker_riff_amp.wav", &[amp(&heavy, 45.0, 130.0)]);
     let solo = play(lead(), Model::Humbucker, &[(P::Pickup, 1.0), (P::Tone, 0.8)], 9.5);
     save(dir, "e5_humbucker_lead_dry.wav", &[solo.clone()]);
-    save(dir, "e5_humbucker_lead_amp.wav", &[amp(&solo, 30.0)]);
+    save(dir, "e5_humbucker_lead_amp.wav", &[amp(&solo, 30.0, 130.0)]);
     let hollow = play(jazz(), Model::Hollow, &[(P::Strings, 1.0), (P::Tone, 0.55), (P::PickPosition, 0.2), (P::PickHardness, 0.35)], 15.0);
     save(dir, "e6_hollow_jazz_dry.wav", &[hollow.clone()]);
-    save(dir, "e6_hollow_jazz_amp.wav", &[amp(&hollow, 1.2)]);
+    save(dir, "e6_hollow_jazz_amp.wav", &[amp(&hollow, 1.2, 50.0)]);
 }

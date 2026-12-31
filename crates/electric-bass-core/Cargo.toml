@@ -1,0 +1,8 @@
+[package]
+name = "electric-bass-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+plucked-string-core = { path = "../plucked-string-core" }

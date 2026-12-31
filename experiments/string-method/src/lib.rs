@@ -1,5 +1,6 @@
 //! Prototypes that compare ways to compute a string which hits its frets. Values are in SI units.
 //! Kept as the record of a decision; the product does not use this code.
+pub mod bass;
 pub mod electric;
 pub mod modal;
 pub mod waveguide;
@@ -65,7 +66,7 @@ pub fn product(s: &StringSpec, fret_count: usize) -> Box<Product> {
     use plucked_string_core::fretted_string::*;
     let mut p = Box::new(FrettedString::new(FrettedStringSpec {
         open_midi: (69.0 + 12.0 * (s.f0 / 440.0).log2()) as f32, length_m: s.length as f32, mass_kg_per_m: s.mass_per_m as f32,
-        inharmonicity: s.b as f32, decay: s.s0 as f32, decay_hf: s.s1 as f32, stopped_decay: 0.0, detune_cents: 0.0, turn_rate: 0.0, elasticity: 0.0,
+        inharmonicity: s.b as f32, decay: s.s0 as f32, decay_hf: s.s1 as f32, stopped_decay: 0.0, stopped_decay_hf: 0.0, detune_cents: 0.0, turn_rate: 0.0, elasticity: 0.0,
         neck: Neck { surface: if fret_count > 0 { NeckSurface::Frets(fret_count as u8) } else { NeckSurface::None }, nut_height_m: 0.0004,
             bridge_height_m: 0.0024, stiffness: FRET_STIFFNESS as f32, loss: 0.0 },
     }));

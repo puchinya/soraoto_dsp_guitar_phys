@@ -28,8 +28,8 @@ pub enum NeckSurface {
     None,
     /// This many frets.
     Frets(u8),
-    /// A fingerboard without frets.
-    Smooth,
+    /// A fingerboard without frets that ends this many semitones above the nut.
+    Smooth(u8),
 }
 
 #[derive(Copy, Clone, Debug)]
@@ -55,8 +55,9 @@ pub struct FrettedStringSpec {
     /// Decay in 1/s at frequency `f`: `decay + decay_hf * f^2`.
     pub decay: f32,
     pub decay_hf: f32,
-    /// What a finger behind a fret adds to `decay`.
+    /// What a finger that stops the string adds to `decay` and to `decay_hf`: little behind a fret, more where only the flesh holds it.
     pub stopped_decay: f32,
+    pub stopped_decay_hf: f32,
     /// How much sharper the string swings along the neck's surface than towards it.
     pub detune_cents: f32,
     /// How fast the swing turns from one direction to the other, in rad/s.
@@ -85,6 +86,18 @@ pub struct Touch {
     pub distance_m: f32,
     /// 0 for no contact; 0.5 swallows as much of the passing waves as one point can; 1 holds the string still there.
     pub grip: f32,
+}
+
+/// Something with a mass that hits the string from above and bounces off: the thumb of a slap.
+#[derive(Copy, Clone, Debug, Default)]
+pub struct Hammer {
+    pub mass_kg: f32,
+    /// Of its surface, in N/m.
+    pub stiffness: f32,
+    /// Away from the neck, so it is negative on the way to the string.
+    pub speed: f32,
+    /// How far the string is pressed into it. 0 where they meet, negative with room between them.
+    pub depth_m: f32,
 }
 
 #[derive(Copy, Clone)]
@@ -228,11 +241,18 @@ impl<const LEN: usize> FrettedString<LEN> {
         }
     }
 
+    /// Puts another string on, in place: a string is too large to pass over a small stack. Call [`prepare`](Self::prepare) afterwards.
+    pub fn refit(&mut self, spec: FrettedStringSpec) {
+        self.spec = spec;
+    }
+
     /// Call it before the first note and when the sample rate changes. The string is silent and open afterwards.
     pub fn prepare(&mut self, sample_rate: f32) {
         let s = &self.spec;
         self.sample_rate = sample_rate;
         self.dt = 1.0 / sample_rate;
+        // Equal to nothing, so that everything is tuned again.
+        self.known = [f32::NAN; 6];
         self.half_admittance = 0.5 / (s.mass_kg_per_m * 2.0 * s.length_m * midi_to_hz(s.open_midi));
         self.level_rate = 1.0 - exp_f32(-self.dt / 0.020);
         self.contact_damping = 1.0 - exp2_f32((48_000.0 * self.dt) * crate::math::ln_f32(1.0 - clamp(s.neck.loss, 0.0, 0.99)) / 0.693_147_2);
@@ -407,8 +427,9 @@ impl<const LEN: usize> FrettedString<LEN> {
         self.half_period = 0.5 * period;
 
         // Loss of one round trip, right at the fundamental and at a high frequency.
-        let decay = s.decay + self.mute_now + if self.stop > 0.0 { s.stopped_decay } else { 0.0 };
-        let decay_hf = s.decay_hf + self.mute_hf_now;
+        let finger = if self.stop > 0.0 { [s.stopped_decay, s.stopped_decay_hf] } else { [0.0; 2] };
+        let decay = s.decay + self.mute_now + finger[0];
+        let decay_hf = s.decay_hf + self.mute_hf_now + finger[1];
         let high = clamp(3.0 * f0, 2500.0, 0.3 * self.sample_rate);
         let cos_high = cos_f32(TWO_PI * high * self.dt);
         // |H|^2 = (1 - a)^2 / (1 - 2 a cos + a^2) = r^2, solved for a
@@ -467,7 +488,7 @@ impl<const LEN: usize> FrettedString<LEN> {
         let (first, last) = match neck.surface {
             NeckSurface::None => (1, 0),
             NeckSurface::Frets(n) => (self.stop as i32 + 1, n as i32),
-            NeckSurface::Smooth => (1, MAX_CONTACTS as i32),
+            NeckSurface::Smooth(_) => (1, MAX_CONTACTS as i32),
         };
         let middle = 0.5 * self.delay[0];
         let end = self.delay[0].min(self.delay[1]) as u32 - 1;
@@ -478,7 +499,17 @@ impl<const LEN: usize> FrettedString<LEN> {
         let mut found = 0;
         self.lowest_clearance = f32::MAX;
         for k in first..=last {
-            let semitones = if neck.surface == NeckSurface::Smooth { k as f32 } else { k as f32 - self.stop };
+            let semitones = match neck.surface {
+                // Closer together next to the finger, where the string leaves the board at a flat angle.
+                NeckSurface::Smooth(end) => {
+                    let above = if k <= 8 { 0.5 * k as f32 } else { (k - 4) as f32 };
+                    if self.stop + above > end as f32 {
+                        break;
+                    }
+                    above
+                }
+                _ => k as f32 - self.stop,
+            };
             let part = exp2_f32(-semitones / 12.0);
             let p = part * self.half_period;
             let (out, back) = ((middle - p + 0.5) as i32, (middle + p + 0.5) as u32);
@@ -704,6 +735,36 @@ impl<const LEN: usize> FrettedString<LEN> {
         bridge
     }
 
+    /// One sample of the contact with `h` at a distance from the bridge. Call it before [`tick`](Self::tick), as long as they are close.
+    /// It is solved like a fret that moves: what the hammer loses is what the string and the spring between them get. It hits past the
+    /// last contact, as the contacts have already looked at the samples that pass them next.
+    pub fn strike(&mut self, h: &mut Hammer, distance_m: f32) {
+        if !self.awake {
+            self.awake = true;
+            self.clock = 0;
+        }
+        self.contacts_hold = (0.1 * self.sample_rate) as u32;
+        let middle = 0.5 * self.delay[0];
+        let p = self.samples_from_bridge(distance_m);
+        let (mut near, mut far) = (middle - p + 0.5, middle + p + 0.5);
+        if let Some(last) = self.contacts[..self.contact_count].last() {
+            near = near.max((last.out as usize + CHUNK + 1) as f32).min(middle);
+            far = far.min((last.back as usize - CHUNK - 1) as f32).max(middle + 1.0);
+        }
+        let a = self.pos.wrapping_sub(near as usize) & Self::MASK;
+        let b = self.pos.wrapping_sub(far as usize) & Self::MASK;
+        let give = 0.5 * self.dt / h.mass_kg;
+        let apart = h.speed - (self.y[a] - self.y[b]);
+        let force = Self::spring(h.depth_m, apart, self.dt, self.half_admittance + give, h.stiffness);
+        h.depth_m -= self.dt * (apart + force * (self.half_admittance + give));
+        h.speed += 2.0 * give * force;
+        if force > 0.0 {
+            let v = force * self.half_admittance;
+            Self::add(&mut self.y, &mut self.y_guard, a, -v);
+            Self::add(&mut self.y, &mut self.y_guard, b, v);
+        }
+    }
+
     fn touch(&mut self, t: &Touch, middle: f32) {
         let p = self.samples_from_bridge(t.distance_m);
         let near = (middle - p + 0.5) as usize;
@@ -765,7 +826,7 @@ mod tests {
         let c = 2.0 * length_m * midi_to_hz(open_midi);
         FrettedStringSpec {
             open_midi, length_m, mass_kg_per_m: (if length_m > 0.8 { 180.0 } else { 75.0 }) / (c * c), inharmonicity: 6.0e-5,
-            decay: 0.9, decay_hf: 6.0e-7, stopped_decay: 0.4, detune_cents: 0.0, turn_rate: 0.0, elasticity: 0.0, neck: NECK,
+            decay: 0.9, decay_hf: 6.0e-7, stopped_decay: 0.4, stopped_decay_hf: 0.0, detune_cents: 0.0, turn_rate: 0.0, elasticity: 0.0, neck: NECK,
         }
     }
 
@@ -844,9 +905,14 @@ mod tests {
 
     #[test]
     fn contacts_never_add_energy() {
-        for (open, sr, loss) in [(28.0, 48_000.0, 0.0), (43.0, 44_100.0, 0.0), (40.0, 96_000.0, 0.0), (28.0, 48_000.0, 0.05), (43.0, 44_100.0, 0.5)] {
+        let frets = NeckSurface::Frets(24);
+        for (open, sr, loss, surface, thumb) in [
+            (28.0, 48_000.0, 0.0, frets, false), (43.0, 44_100.0, 0.0, frets, false), (40.0, 96_000.0, 0.0, frets, false),
+            (28.0, 48_000.0, 0.05, frets, false), (43.0, 44_100.0, 0.5, frets, false), (28.0, 48_000.0, 0.0, NeckSurface::Smooth(24), false),
+            (28.0, 48_000.0, 0.0, frets, true), (43.0, 44_100.0, 0.0, frets, true), (23.0, 96_000.0, 0.0, NeckSurface::Smooth(24), true),
+        ] {
             let mut sp = spec(open);
-            sp.neck.loss = loss;
+            (sp.neck.loss, sp.neck.surface) = (loss, surface);
             let mut s = string(sp, sr);
             let mut rest = Push::default();
             for n in 0..(0.006 * sr) as usize {
@@ -860,7 +926,8 @@ mod tests {
             s.set_read();
             s.place_contacts();
             rest.force = [0.0; 2];
-            let energy = |s: &FrettedString<LEN>| {
+            let mut hammer = Hammer { mass_kg: 0.02, stiffness: 1.5e5, speed: if thumb { -4.0 } else { 0.0 }, depth_m: -1.0e-3 };
+            let energy = |s: &FrettedString<LEN>, h: &Hammer| {
                 let mut e = 0.0f64;
                 for p in 0..2 {
                     let ring = if p == 0 { &s.y } else { &s.x };
@@ -869,28 +936,33 @@ mod tests {
                     e += (s.ap_between[p] as f64).powi(2);
                 }
                 let springs: f64 = s.contacts[..s.contact_count].iter().map(|c| 0.5e6 * (-(c.height + c.clearance)).max(0.0).powi(2) as f64).sum();
-                e * s.dt as f64 * 0.5 / s.half_admittance as f64 + springs
+                let thumb = 0.5 * h.mass_kg as f64 * (h.speed as f64).powi(2) + 0.5 * (h.stiffness * h.depth_m.max(0.0).powi(2)) as f64;
+                e * s.dt as f64 * 0.5 / s.half_admittance as f64 + springs + thumb
             };
-            let start = energy(&s);
+            let start = energy(&s, &hammer);
             let mut before = start;
             let mut touched = false;
             for _ in 0..200 {
                 for _ in 0..(0.02 * sr) as usize {
                     s.contacts_hold = 1 << 20;
+                    if thumb {
+                        s.strike(&mut hammer, 0.25);
+                    }
                     s.tick(&rest);
                     touched |= s.contacts[..s.contact_count].iter().any(|c| c.height < -c.clearance);
                 }
-                let e = energy(&s);
+                let e = energy(&s, &hammer);
                 assert!(e <= before + start * 1e-5, "open {open} loss {loss}: {before} J grew to {e} J");
                 before = e;
             }
             assert!(touched && start > 0.01);
+            assert!(!thumb || hammer.speed > -4.0, "the thumb met the string");
         }
     }
 
     #[test]
     fn hard_playing_stays_finite_and_the_string_sleeps_afterwards() {
-        for surface in [NeckSurface::Frets(24), NeckSurface::Smooth, NeckSurface::None] {
+        for surface in [NeckSurface::Frets(24), NeckSurface::Smooth(24), NeckSurface::None] {
             let mut sp = spec(28.0);
             sp.neck = Neck { surface, loss: 0.05, ..NECK };
             (sp.elasticity, sp.detune_cents, sp.turn_rate) = (400.0, 1.5, 2.0);
