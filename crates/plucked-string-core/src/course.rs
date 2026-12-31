@@ -67,12 +67,27 @@ impl<const LEN: usize, const N: usize> Course<LEN, N> {
         }
     }
 
+    /// Makes a course at `at`, where nothing has to be yet, without a copy of it on the stack.
+    ///
+    /// # Safety
+    /// `at` must be valid for writes and aligned.
+    pub unsafe fn init_at(at: *mut Self, spec: FrettedStringSpec, roughness: f32) {
+        // What is not written below starts at zero, as in `new`.
+        at.write_bytes(0, 1);
+        for i in 0..N {
+            StringPlayer::init_at(&raw mut (*at).players[i], spec, roughness);
+        }
+        (&raw mut (*at).level).write([1.0; N]);
+        (&raw mut (*at).note).write(SILENCE);
+    }
+
     pub fn reset(&mut self) {
         for p in &mut self.players {
             p.reset();
         }
         self.note = SILENCE;
-        (self.wait, self.again, self.stop, self.next) = ([0; N], 0, 0, 0);
+        (self.wait, self.again, self.stop, self.next, self.span) = ([0; N], 0, 0, 0, 0);
+        (self.velocity, self.repeated) = (0.0, false);
     }
 
     pub fn event_id(&self) -> u64 {
