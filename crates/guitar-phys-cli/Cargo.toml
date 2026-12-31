@@ -10,6 +10,7 @@ upright-bass-core = { path = "../upright-bass-core" }
 ukulele-core = { path = "../ukulele-core" }
 mandolin-core = { path = "../mandolin-core" }
 twelve-string-core = { path = "../twelve-string-core" }
+banjo-core = { path = "../banjo-core" }
 acoustic-guitar-core = { path = "../acoustic-guitar-core" }
 electric-guitar-core = { path = "../electric-guitar-core" }
 electric-bass-core = { path = "../electric-bass-core" }

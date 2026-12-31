@@ -17,6 +17,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "banjo-core"
+version = "1.0.1"
+dependencies = [
+ "plucked-string-core",
+]
+
+[[package]]
 name = "electric-bass-core"
 version = "1.0.1"
 dependencies = [
@@ -36,6 +43,7 @@ version = "1.0.1"
 dependencies = [
  "acoustic-bass-core",
  "acoustic-guitar-core",
+ "banjo-core",
  "electric-bass-core",
  "electric-guitar-core",
  "mandolin-core",

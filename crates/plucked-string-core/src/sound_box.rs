@@ -6,8 +6,8 @@
 use crate::math::{sin_f32, sqrt_f32, Rng, PI, TWO_PI};
 use crate::simd::F32x4;
 
-const AIR_DENSITY: f32 = 1.2;
-const SOUND_SPEED: f32 = 343.0;
+pub(crate) const AIR_DENSITY: f32 = 1.2;
+pub(crate) const SOUND_SPEED: f32 = 343.0;
 
 /// One mode, seen from the bridge.
 #[derive(Copy, Clone, Debug, Default)]
@@ -143,6 +143,21 @@ impl SoundBox {
     }
 }
 
+/// See [`SoundBoard::detuning`].
+pub fn detuning(modes: &[BoxMode], freq_hz: f32, impedance: f32, one_way: bool) -> f32 {
+    let (mut lost, mut stored) = (0.0, 0.0);
+    for m in modes {
+        // Below its resonance a mode is a spring, which makes the string longer.
+        let apart = m.q * (m.freq_hz / freq_hz - freq_hz / m.freq_hz);
+        let part = m.q / (TWO_PI * m.freq_hz * m.mass_kg) / (1.0 + apart * apart);
+        lost += part;
+        stored += part * apart;
+    }
+    // Against the second or so in which a pitch is heard.
+    let decay = if one_way { freq_hz * impedance * lost } else { 0.0 };
+    -12.0 / core::f32::consts::LN_2 / PI * impedance * stored / (1.0 + decay * decay)
+}
+
 /// `LANES` times four modes that sound.
 #[derive(Clone)]
 pub struct SoundBoard<const LANES: usize> {
@@ -176,6 +191,11 @@ impl<const LANES: usize> SoundBoard<LANES> {
         // `modes` wants one slice, and the lanes are one.
         let mut modes = [[BoxMode::default(); 4]; LANES];
         body.modes(modes.as_flattened_mut());
+        self.tune_modes(&modes, sample_rate);
+    }
+
+    /// The same for the modes of any other body.
+    pub fn tune_modes(&mut self, modes: &[[BoxMode; 4]; LANES], sample_rate: f32) {
         self.at_once = 0.0;
         for (i, m) in modes.as_flattened().iter().enumerate() {
             let (l, k) = (i / 4, i % 4);
@@ -203,17 +223,7 @@ impl<const LANES: usize> SoundBoard<LANES> {
     pub fn detuning(&self, body: &SoundBox, freq_hz: f32, impedance: f32, one_way: bool) -> f32 {
         let mut modes = [[BoxMode::default(); 4]; LANES];
         body.modes(modes.as_flattened_mut());
-        let (mut lost, mut stored) = (0.0, 0.0);
-        for m in modes.as_flattened() {
-            // Below its resonance a mode is a spring, which makes the string longer.
-            let apart = m.q * (m.freq_hz / freq_hz - freq_hz / m.freq_hz);
-            let part = m.q / (TWO_PI * m.freq_hz * m.mass_kg) / (1.0 + apart * apart);
-            lost += part;
-            stored += part * apart;
-        }
-        // Against the second or so in which a pitch is heard.
-        let decay = if one_way { freq_hz * impedance * lost } else { 0.0 };
-        -12.0 / core::f32::consts::LN_2 / PI * impedance * stored / (1.0 + decay * decay)
+        detuning(modes.as_flattened(), freq_hz, impedance, one_way)
     }
 
     pub fn reset(&mut self) {

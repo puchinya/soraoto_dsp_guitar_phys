@@ -2,6 +2,7 @@ mod acoustic_bass;
 mod bass;
 mod electric;
 mod mandolin;
+mod banjo;
 mod twelve_string;
 mod song_guitardsl;
 mod ukulele;
@@ -1650,6 +1651,10 @@ fn main() {
     }
     if args.iter().any(|a| a == "--twelve-string") {
         twelve_string::render_all(out_dir);
+        return;
+    }
+    if args.iter().any(|a| a == "--banjo") {
+        banjo::render_all(out_dir);
         return;
     }
 
