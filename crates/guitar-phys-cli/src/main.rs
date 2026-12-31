@@ -104,7 +104,7 @@ impl Timeline {
         &mut self,
         start_sec: f32,
         params: &StrumParams,
-        stroke: &StrumStroke,
+        stroke: &StrumStroke<6>,
         rng: &mut Rng,
     ) {
         if stroke.voicing != self.active_frets {

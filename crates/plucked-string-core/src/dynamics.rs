@@ -1,6 +1,7 @@
 //! Level control at the output of an instrument.
 
 use crate::math::{abs_f32, clamp, exp_f32, one_pole_coeff, sanitize, tanh_f32};
+use crate::simd::F32x4;
 
 /// RMS threshold = 0.095 (-20.4 dBFS RMS -> gentle musical optical glue for DAW-ready loudness)
 const RMS_THRESH_SQ: f32 = 0.095 * 0.095;
@@ -30,8 +31,7 @@ fn soft_ceil(x: f32) -> f32 {
 pub struct OutputLeveler {
     gain_smooth: f32,
     rms_sq_env: f32,
-    sc_hp_l: f32,
-    sc_hp_r: f32,
+    sc_hp: [f32; 2],
     sc_hp_a: f32,
     comp_gain_smooth: f32,
     peak_env: f32,
@@ -50,8 +50,7 @@ impl OutputLeveler {
         Self {
             gain_smooth: gain,
             rms_sq_env: 0.0,
-            sc_hp_l: 0.0,
-            sc_hp_r: 0.0,
+            sc_hp: [0.0; 2],
             sc_hp_a: 0.9831,
             comp_gain_smooth: 1.0,
             peak_env: 0.0,
@@ -86,8 +85,7 @@ impl OutputLeveler {
 
     fn clear(&mut self) {
         self.rms_sq_env = 0.0;
-        self.sc_hp_l = 0.0;
-        self.sc_hp_r = 0.0;
+        self.sc_hp = [0.0; 2];
         self.comp_gain_smooth = 1.0;
         self.peak_env = 0.0;
         self.peak_gain_smooth = 1.0;
@@ -100,17 +98,20 @@ impl OutputLeveler {
 
         // DAW-calibrated studio drive (matches standard VSTi loudness with ample linear headroom)
         let drive = self.gain_smooth * 0.84;
-        let dl = sanitize(left * drive);
-        let dr = sanitize(right * drive);
+        // Left and right in two lanes
+        let dry = (F32x4::new([left, right, 0.0, 0.0]) * F32x4::splat(drive)).sanitize();
 
         // 130 Hz sidechain HPF (68% HPF + 32% fullband) prevents low E2/A0 boom from pumping treble sparkle
-        self.sc_hp_l = sanitize((1.0 - self.sc_hp_a) * dl + self.sc_hp_a * self.sc_hp_l);
-        self.sc_hp_r = sanitize((1.0 - self.sc_hp_a) * dr + self.sc_hp_a * self.sc_hp_r);
-        let scl = dl - 0.68 * self.sc_hp_l;
-        let scr = dr - 0.68 * self.sc_hp_r;
+        let hp = F32x4::splat(1.0 - self.sc_hp_a) * dry
+            + F32x4::splat(self.sc_hp_a) * F32x4::new([self.sc_hp[0], self.sc_hp[1], 0.0, 0.0]);
+        let hp = hp.sanitize();
+        let side = dry - F32x4::splat(0.68) * hp;
+        let hp = hp.to_array();
+        self.sc_hp = [hp[0], hp[1]];
 
         // Stereo-linked max-channel true-RMS energy integration (catches panned treble & bass peaks equally!)
-        let inst_sq = (scl * scl).max(scr * scr);
+        let square = (side * side).to_array();
+        let inst_sq = square[0].max(square[1]);
         self.rms_sq_env = sanitize(self.rms_sq_env + (inst_sq - self.rms_sq_env) * self.rms_alpha);
 
         // Gentle optical gain curve computed smoothly in power domain (no sqrt/log needed)
@@ -125,12 +126,12 @@ impl OutputLeveler {
         self.comp_gain_smooth += (target_comp_g - self.comp_gain_smooth) * g_rate;
 
         let makeup = self.comp_gain_smooth * 1.15;
-        let ml = sanitize(dl * makeup);
-        let mr = sanitize(dr * makeup);
+        let made = (dry * F32x4::splat(makeup)).sanitize();
 
         // Transparent peak-hold envelope + single-stage attack / slow-release leveler:
         // Eliminates 2-stage attack lag so ff 6-string strum transients NEVER slam into soft_ceil!
-        let inst_pk = abs_f32(ml).max(abs_f32(mr));
+        let peak = made.abs().to_array();
+        let inst_pk = peak[0].max(peak[1]);
         if inst_pk > self.peak_env {
             self.peak_env = inst_pk;
         } else {
@@ -144,7 +145,8 @@ impl OutputLeveler {
         let pg_rate = if target_pk_g < self.peak_gain_smooth { self.peak_att } else { self.peak_rel };
         self.peak_gain_smooth += (target_pk_g - self.peak_gain_smooth) * pg_rate;
 
-        (soft_ceil(sanitize(ml * self.peak_gain_smooth)), soft_ceil(sanitize(mr * self.peak_gain_smooth)))
+        let out = (made * F32x4::splat(self.peak_gain_smooth)).sanitize().to_array();
+        (soft_ceil(out[0]), soft_ceil(out[1]))
     }
 }
 

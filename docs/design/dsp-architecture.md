@@ -23,7 +23,7 @@ flowchart TD
 | クレート / ディレクトリ | 環境 | 責務 |
 | --- | --- | --- |
 | `crates/soraoto-plugin-abi` | `#![no_std]` | ABI 1.0 `repr(C)` 構造体、決定論的 CBOR コーデック、LIFO 固定アリーナ（`FixedArena`） |
-| `crates/plucked-string-core` | `#![no_std]` | 撥弦楽器に共通の部品（`PhysicalString`, `BodyConvolver`, `BridgeCoupling`, `OutputLeveler`, `StringAllocator`, `strum`, `math`）と、弦・励振・ブリッジのプロファイルの型。楽器固有の値や IR は持たない |
+| `crates/plucked-string-core` | `#![no_std]` | 撥弦楽器に共通の部品（`FrettedString`, `PhysicalString`, `BodyConvolver`, `BridgeCoupling`, `OutputLeveler`, `StringAllocator`, `strum`, `math`, `simd`）と、弦・励振・ブリッジのプロファイルの型。楽器固有の値や IR は持たない |
 | `crates/acoustic-guitar-core` | `#![no_std]` | ABI 非依存の 6 弦アコースティックギター（`GuitarEngine`）。機種のプロファイルと Body IR を持ち、共通の部品を組み合わせる |
 | `crates/guitar-phys-wasm` | `#![no_std]` `cdylib` | ゼロインポート Core Wasm プラグイン。14 個の `soraoto_plugin_*` エクスポートと 1 MiB 固定アリーナを提供 |
 | `crates/guitar-phys-cli` | `std` | ネイティブ 48 kHz 16-bit（TPDF ディザ付き）ステレオ WAV レンダラ＆`.guitardsl` デュオ再生 |
@@ -32,6 +32,9 @@ flowchart TD
 
 - **`acoustic-guitar-core` の完全 ABI 非依存性**: 入力イベントは純粋な Rust Enum（`GuitarEvent`）で抽象化されており、WASM プラグイン・ネイティブ CLI のどちらも同一のビット決定論的 DSP を駆動できる。
 - **共通の部品は 1 つのクレートにまとめる**: 部品どうしの結合が強く、別々に公開する相手もいないため、部品ごとにはクレートを分けず、モジュールで分ける。クレートを分けるのは楽器ごとで、`SuperSynth` のように部品を直接組み合わせる利用者もいる。
+- **弦のモデルは 2 つある**: アコースティックギターは `PhysicalString`、これから足す楽器は `FrettedString` を使う。選んだ理由は [弦の計算方式](string-method.md) を参照。
+- **弦の数と調弦は楽器が決める**: `StringAllocator`・`strum`・`BridgeCoupling` は弦の数を型引数に取る。調弦は高さの順に並んでいなくてもよい。
+- **SIMD は `F32x4` で書く**: サンプルごと、ブロックごとの計算は、可能な限り 4 要素の `F32x4` で書く。WASM では `simd128`、それ以外では同じ結果になる配列演算になる。
 - **完全 `#![no_std]`・ヒープ確保ゼロ**: 遅延線・FFT バッファ・周波数遅延線・FDN・パラメータ配列はすべて固定長配列として静的確保され、オーディオコールバック上の動的メモリ確保（`alloc`）は一切存在しない。
 
 ---

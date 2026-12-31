@@ -1,6 +1,7 @@
 //! The strings hear each other and the body through the bridge.
 
 use crate::math::{clamp, cos_f32, exp_f32, one_pole_coeff, sanitize, PI, TWO_PI};
+use crate::simd::F32x4;
 
 /// Couples `N` strings at one bridge: a band-limited sum of the other strings, and three low modes of the body that push back.
 ///
@@ -11,17 +12,18 @@ pub struct BridgeCoupling<const N: usize> {
     last_bus: f32,
     last_raw: f32,
     last_string_lp: [f32; N],
+    force: [f32; N],
     hp_state: f32,
     hp_a: f32,
     lp_a: f32,
     // Bidirectional low-frequency body mode resonators (passive reactive feedback)
-    mode_g: [f32; 3],
-    mode_a1: [f32; 3],
-    mode_a2: [f32; 3],
-    mode_x1: [f32; 3],
-    mode_x2: [f32; 3],
-    mode_y1: [f32; 3],
-    mode_y2: [f32; 3],
+    mode_g: [f32; 4],
+    mode_a1: [f32; 4],
+    mode_a2: [f32; 4],
+    mode_x1: [f32; 4],
+    mode_x2: [f32; 4],
+    mode_y1: [f32; 4],
+    mode_y2: [f32; 4],
 }
 
 impl<const N: usize> BridgeCoupling<N> {
@@ -31,16 +33,17 @@ impl<const N: usize> BridgeCoupling<N> {
             last_bus: 0.0,
             last_raw: 0.0,
             last_string_lp: [0.0; N],
+            force: [0.0; N],
             hp_state: 0.0,
             hp_a: 0.9915,
             lp_a: 0.7953,
-            mode_g: [0.00045, 0.00067, 0.00095],
-            mode_a1: [-1.9980, -1.9960, -1.9930],
-            mode_a2: [0.9991, 0.9986, 0.9981],
-            mode_x1: [0.0; 3],
-            mode_x2: [0.0; 3],
-            mode_y1: [0.0; 3],
-            mode_y2: [0.0; 3],
+            mode_g: [0.00045, 0.00067, 0.00095, 0.0],
+            mode_a1: [-1.9980, -1.9960, -1.9930, 0.0],
+            mode_a2: [0.9991, 0.9986, 0.9981, 0.0],
+            mode_x1: [0.0; 4],
+            mode_x2: [0.0; 4],
+            mode_y1: [0.0; 4],
+            mode_y2: [0.0; 4],
         }
     }
 
@@ -54,11 +57,12 @@ impl<const N: usize> BridgeCoupling<N> {
         self.last_bus = 0.0;
         self.last_raw = 0.0;
         self.last_string_lp = [0.0; N];
+        self.force = [0.0; N];
         self.hp_state = 0.0;
-        self.mode_x1 = [0.0; 3];
-        self.mode_x2 = [0.0; 3];
-        self.mode_y1 = [0.0; 3];
-        self.mode_y2 = [0.0; 3];
+        self.mode_x1 = [0.0; 4];
+        self.mode_x2 = [0.0; 4];
+        self.mode_y1 = [0.0; 4];
+        self.mode_y2 = [0.0; 4];
     }
 
     /// Sets the three modes of the body without touching their state.
@@ -77,20 +81,17 @@ impl<const N: usize> BridgeCoupling<N> {
     /// feeding back phase-shifted bloom of cavity, top and back.
     #[inline(always)]
     pub fn begin(&mut self, body_gain: f32) -> f32 {
-        let raw_in = self.last_raw;
-        let mut y_modes = [0.0f32; 3];
-        for m in 0..3 {
-            let ym = sanitize(
-                self.mode_g[m] * (raw_in - self.mode_x2[m])
-                    - self.mode_a1[m] * self.mode_y1[m]
-                    - self.mode_a2[m] * self.mode_y2[m],
-            );
-            self.mode_x2[m] = self.mode_x1[m];
-            self.mode_x1[m] = raw_in;
-            self.mode_y2[m] = self.mode_y1[m];
-            self.mode_y1[m] = ym;
-            y_modes[m] = ym;
-        }
+        // One lane per mode; the fourth stays 0.
+        let raw_in = F32x4::splat(self.last_raw);
+        let (x1, y1) = (F32x4::load(&self.mode_x1), F32x4::load(&self.mode_y1));
+        let y = F32x4::load(&self.mode_g) * (raw_in - F32x4::load(&self.mode_x2))
+            - F32x4::load(&self.mode_a1) * y1
+            - F32x4::load(&self.mode_a2) * F32x4::load(&self.mode_y2);
+        self.mode_x2 = x1.to_array();
+        self.mode_x1 = raw_in.to_array();
+        self.mode_y2 = y1.to_array();
+        self.mode_y1 = y.sanitize().to_array();
+        let y_modes = self.mode_y1;
         clamp(-(y_modes[0] * 0.48 + y_modes[1] * 0.36 + y_modes[2] * 0.16) * body_gain, -0.045, 0.045)
     }
 
@@ -103,13 +104,28 @@ impl<const N: usize> BridgeCoupling<N> {
     /// Takes the bridge force of string `s`. The other strings hear it with the next sample.
     #[inline(always)]
     pub fn collect(&mut self, s: usize, force: f32) {
-        self.last_string_lp[s] = sanitize((1.0 - self.lp_a) * force + self.lp_a * self.last_string_lp[s]);
+        self.force[s] = force;
     }
 
     /// Closes the sample. `force` is the sum of all strings.
     #[inline(always)]
     pub fn finish(&mut self, force: f32) {
         self.last_raw = sanitize(force);
+        // The lowpass of all strings, four at once.
+        let (new, old) = (F32x4::splat(1.0 - self.lp_a), F32x4::splat(self.lp_a));
+        let mut lp = self.last_string_lp.chunks_exact_mut(4);
+        let mut forces = self.force.chunks_exact(4);
+        for (lp, f) in (&mut lp).zip(&mut forces) {
+            let now = new * F32x4::new([f[0], f[1], f[2], f[3]]) + old * F32x4::new([lp[0], lp[1], lp[2], lp[3]]);
+            lp.copy_from_slice(&now.sanitize().to_array());
+        }
+        let (lp, f) = (lp.into_remainder(), forces.remainder());
+        if !lp.is_empty() {
+            let four = |v: &[f32]| F32x4::new([v[0], v.get(1).copied().unwrap_or(0.0), v.get(2).copied().unwrap_or(0.0), 0.0]);
+            let now = (new * four(f) + old * four(lp)).sanitize().to_array();
+            let n = lp.len();
+            lp.copy_from_slice(&now[..n]);
+        }
         // Band-limited (65 Hz .. 1750 Hz) bridge bus for musical harmonic sympathy
         let mut bus = self.last_string_lp[0];
         for s in 1..N {

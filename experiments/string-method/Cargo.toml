@@ -1,0 +1,20 @@
+[package]
+name = "string-method"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+# Not a member of the product workspace.
+[workspace]
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+plucked-string-core = { path = "../../crates/plucked-string-core" }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"

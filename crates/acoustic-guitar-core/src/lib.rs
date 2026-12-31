@@ -17,8 +17,8 @@ use plucked_string_core::math::{clamp, sanitize, Rng};
 use plucked_string_core::math::{simd::sin_f32x4, TWO_PI};
 #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
 use core::arch::wasm32::{f32x4, f32x4_extract_lane, f32x4_mul, f32x4_splat};
-use plucked_string_core::profile::{BodyWood, StringMaterial, STRING_COUNT};
-use profile::GuitarProfile;
+use plucked_string_core::profile::{BodyWood, StringMaterial};
+use profile::{GuitarProfile, STRING_COUNT};
 use plucked_string_core::string_wg::{Articulation, GlobalStringParams, PhysicalString, PickDirection, PluckParams};
 use plucked_string_core::strum::StrumParams;
 
@@ -275,7 +275,7 @@ pub struct GuitarEngine {
     params: EngineParameters,
     strings: [PhysicalString; STRING_COUNT],
     body: BodyConvolver,
-    allocator: StringAllocator,
+    allocator: StringAllocator<STRING_COUNT>,
     rng: Rng,
 
     // Realtime semantic controller states
@@ -298,12 +298,12 @@ impl GuitarEngine {
             profile,
             params: EngineParameters::default_const(),
             strings: [
-                PhysicalString::new(0),
-                PhysicalString::new(1),
-                PhysicalString::new(2),
-                PhysicalString::new(3),
-                PhysicalString::new(4),
-                PhysicalString::new(5),
+                PhysicalString::new(0, 64.0),
+                PhysicalString::new(1, 59.0),
+                PhysicalString::new(2, 55.0),
+                PhysicalString::new(3, 50.0),
+                PhysicalString::new(4, 45.0),
+                PhysicalString::new(5, 40.0),
             ],
             body: BodyConvolver::new(),
             allocator: StringAllocator::new(),
@@ -479,11 +479,11 @@ impl GuitarEngine {
         open
     }
 
-    pub fn active_string_mask(&self) -> u8 {
-        let mut mask = 0u8;
+    pub fn active_string_mask(&self) -> u32 {
+        let mut mask = 0u32;
         for (i, s) in self.strings.iter().enumerate() {
             if s.active {
-                mask |= 1u8 << i;
+                mask |= 1u32 << i;
             }
         }
         mask
@@ -648,7 +648,7 @@ impl GuitarEngine {
                 release_velocity,
             } => {
                 if let Some(idx) = self.find_string_by_event(event_id) {
-                    self.strings[idx].release(release_velocity, self.cc_let_ring);
+                    self.strings[idx].release(release_velocity, self.cc_let_ring, &self.profile.strings[idx]);
                 }
             }
             GuitarEvent::PitchBend {
@@ -2817,7 +2817,7 @@ mod tests {
         in_place.prepare(48_000.0, 128);
         play_slide(&mut in_place, 1);
         for (i, s) in in_place.strings.iter_mut().enumerate() {
-            s.init(i);
+            s.init(i, TuningPreset::Standard.open_midi()[i]);
         }
         in_place.body.init();
         in_place.prepare(48_000.0, 128);
