@@ -13,7 +13,8 @@ use plucked_string_core::math::Rng;
 use acoustic_guitar_core::profile::GuitarProfile;
 use plucked_string_core::string_wg::{Articulation, PickDirection};
 use plucked_string_core::strum::{chord_change_lift_sec, plan_strum, StrumParams, StrumStroke};
-use acoustic_guitar_core::{GuitarEngine, GuitarEvent, GuitarParamId};
+use acoustic_guitar_core::{GuitarEngine, GuitarParamId};
+use plucked_string_core::event::PlayEvent;
 use plucked_string_core::profile::{BodyWood, StringMaterial};
 
 pub(crate) const SAMPLE_RATE: f32 = 48_000.0;
@@ -24,7 +25,7 @@ pub(crate) const OPEN_STD: [f32; 6] = [64.0, 59.0, 55.0, 50.0, 45.0, 40.0];
 
 struct ScheduledEvent {
     sample: usize,
-    event: GuitarEvent,
+    event: PlayEvent,
 }
 
 pub(crate) struct Timeline {
@@ -54,7 +55,7 @@ impl Timeline {
         (sec.max(0.0) * SAMPLE_RATE).round() as usize
     }
 
-    pub(crate) fn push_sec(&mut self, sec: f32, event: GuitarEvent) {
+    pub(crate) fn push_sec(&mut self, sec: f32, event: PlayEvent) {
         self.events.push(ScheduledEvent {
             sample: Self::sec_to_sample(sec),
             event,
@@ -76,7 +77,7 @@ impl Timeline {
         let pitch = OPEN_STD[(string - 1) as usize] + (fret as f32);
         self.push_sec(
             start_sec,
-            GuitarEvent::NoteOn {
+            PlayEvent::NoteOn {
                 event_id: id,
                 pitch_semitones: pitch,
                 velocity: vel,
@@ -90,7 +91,7 @@ impl Timeline {
         if let Some(d) = dur_sec {
             self.push_sec(
                 start_sec + d,
-                GuitarEvent::NoteOff {
+                PlayEvent::NoteOff {
                     event_id: id,
                     release_velocity: 0.4,
                 },
@@ -116,7 +117,7 @@ impl Timeline {
                     if stroke.voicing[idx].is_none() || stroke.voicing[idx] != self.active_frets[idx] {
                         self.push_sec(
                             release_t,
-                            GuitarEvent::NoteOff {
+                            PlayEvent::NoteOff {
                                 event_id: old_id,
                                 release_velocity: 0.45,
                             },
@@ -133,7 +134,7 @@ impl Timeline {
         let norm_pos = ((eff_pos - 0.05) / 0.45).clamp(0.0, 1.0);
         self.push_sec(
             (start_sec - 0.003).max(0.0),
-            GuitarEvent::ControllerPickPosition(norm_pos),
+            PlayEvent::ControllerPickPosition(norm_pos),
         );
         for hit in plan.as_slice() {
             let id = self.note(
@@ -168,7 +169,7 @@ impl Timeline {
                     if voicing_s6_to_s1[idx].is_none() || voicing_s6_to_s1[idx] != self.active_frets[idx] {
                         self.push_sec(
                             release_t,
-                            GuitarEvent::NoteOff {
+                            PlayEvent::NoteOff {
                                 event_id: old_id,
                                 release_velocity: 0.45,
                             },
@@ -221,8 +222,8 @@ impl Timeline {
     }
 
     pub(crate) fn damper(&mut self, sec: f32) {
-        self.push_sec(sec, GuitarEvent::ControllerDamper(1.0));
-        self.push_sec(sec + 0.015, GuitarEvent::ControllerDamper(0.0));
+        self.push_sec(sec, PlayEvent::ControllerDamper(1.0));
+        self.push_sec(sec + 0.015, PlayEvent::ControllerDamper(0.0));
         self.active_ids = [None; 6];
     }
 
@@ -243,7 +244,7 @@ impl Timeline {
         &mut self,
         engine: &mut E,
         total_sec: f32,
-        event: fn(&mut E, GuitarEvent),
+        event: fn(&mut E, PlayEvent),
         process: fn(&mut E, &mut [f32], &mut [f32]),
     ) -> (Vec<f32>, Vec<f32>) {
         self.events.sort_by_key(|e| e.sample);
@@ -568,7 +569,7 @@ fn render_05_techniques_showcase(out_dir: &Path) {
         let semi = 2.0 * (0.5 - 0.5 * (std::f32::consts::PI * frac).cos());
         tl.push_sec(
             t + 0.16 + frac * 0.18,
-            GuitarEvent::PitchBend {
+            PlayEvent::PitchBend {
                 event_id: bend_id,
                 semitones: semi,
             },
@@ -577,7 +578,7 @@ fn render_05_techniques_showcase(out_dir: &Path) {
     // Vibrato at peak
     tl.push_sec(
         t + 0.42,
-        GuitarEvent::Vibrato {
+        PlayEvent::Vibrato {
             event_id: bend_id,
             depth_norm: 0.85,
         },
@@ -587,7 +588,7 @@ fn render_05_techniques_showcase(out_dir: &Path) {
         let frac = (step as f32) / 12.0;
         tl.push_sec(
             t + 1.25 + frac * 0.14,
-            GuitarEvent::PitchBend {
+            PlayEvent::PitchBend {
                 event_id: bend_id,
                 semitones: 2.0 * (1.0 - frac),
             },
@@ -595,7 +596,7 @@ fn render_05_techniques_showcase(out_dir: &Path) {
     }
     tl.push_sec(
         t + 1.25,
-        GuitarEvent::Vibrato {
+        PlayEvent::Vibrato {
             event_id: bend_id,
             depth_norm: 0.0,
         },
@@ -609,7 +610,7 @@ fn render_05_techniques_showcase(out_dir: &Path) {
         let open_p = OPEN_STD[(s - 1) as usize];
         tl.push_sec(
             t + (i as f32) * 0.42,
-            GuitarEvent::NoteOn {
+            PlayEvent::NoteOn {
                 event_id: id,
                 pitch_semitones: open_p,
                 velocity: 0.82,
@@ -893,8 +894,8 @@ fn render_09_warm_solo_fingerstyle(out_dir: &Path) {
     pluck(&mut tl, t + eighth * 3.0, None, 2, 0, 0.50, Articulation::LetRing, PickDirection::Finger);
     pluck(&mut tl, t + eighth * 4.0, None, 5, 2, 0.78, Articulation::LetRing, PickDirection::Thumb); // B2 bass
     let held_id = pluck(&mut tl, t + eighth * 4.018, None, 1, 2, 0.82, Articulation::LetRing, PickDirection::Finger); // F#4
-    tl.push_sec(t + eighth * 4.4, GuitarEvent::Vibrato { event_id: held_id, depth_norm: 0.45 });
-    tl.push_sec(t + beat * 3.0, GuitarEvent::Vibrato { event_id: held_id, depth_norm: 0.0 });
+    tl.push_sec(t + eighth * 4.4, PlayEvent::Vibrato { event_id: held_id, depth_norm: 0.45 });
+    tl.push_sec(t + beat * 3.0, PlayEvent::Vibrato { event_id: held_id, depth_norm: 0.0 });
     pluck(&mut tl, t + eighth * 5.0, None, 3, 2, 0.54, Articulation::LetRing, PickDirection::Finger);
     t += beat * 3.0;
 
@@ -951,7 +952,7 @@ fn render_09_warm_solo_fingerstyle(out_dir: &Path) {
         let open_p = OPEN_STD[(s - 1) as usize];
         tl.push_sec(
             t + 0.75 + (idx as f32) * 0.22,
-            GuitarEvent::NoteOn {
+            PlayEvent::NoteOn {
                 event_id: id,
                 pitch_semitones: open_p,
                 velocity: 0.68,
@@ -1026,8 +1027,8 @@ fn render_10_nylon_classical_etude(out_dir: &Path) {
         pluck(&mut tl, t + step_t * 2.0, im.0, im.1, 0.52, Articulation::LetRing, PickDirection::Finger);
         let mel_id = pluck(&mut tl, t + step_t * 3.0, t2.0, t2.1, 0.76, Articulation::LetRing, PickDirection::Finger);
         if b_idx == 1 || b_idx == 3 || b_idx == 4 {
-            tl.push_sec(t + step_t * 3.3, GuitarEvent::Vibrato { event_id: mel_id, depth_norm: 0.42 });
-            tl.push_sec(t + step_t * 5.8, GuitarEvent::Vibrato { event_id: mel_id, depth_norm: 0.0 });
+            tl.push_sec(t + step_t * 3.3, PlayEvent::Vibrato { event_id: mel_id, depth_norm: 0.42 });
+            tl.push_sec(t + step_t * 5.8, PlayEvent::Vibrato { event_id: mel_id, depth_norm: 0.0 });
         }
         pluck(&mut tl, t + step_t * 4.0, im.0, im.1, 0.48, Articulation::LetRing, PickDirection::Finger);
         pluck(&mut tl, t + step_t * 5.0, ii.0, ii.1, 0.46, Articulation::LetRing, PickDirection::Finger);
@@ -1268,7 +1269,7 @@ fn render_12_eval_dynamic_fingerstyle_ballad(out_dir: &Path) {
     tl.note(t + eighth * 3.0, None, 1, 14, 0.90, Articulation::Hammer, PickDirection::Auto);
     tl.note(t + eighth * 4.5, None, 1, 12, 0.82, Articulation::Pull, PickDirection::Auto);
     let vib_id = tl.note(t + eighth * 5.5, Some(eighth * 2.4), 1, 10, 0.84, Articulation::Vibrato, PickDirection::Finger);
-    tl.push_sec(t + eighth * 6.0, GuitarEvent::Vibrato { event_id: vib_id, depth_norm: 0.55 });
+    tl.push_sec(t + eighth * 6.0, PlayEvent::Vibrato { event_id: vib_id, depth_norm: 0.55 });
     t += 8.0 * eighth;
 
     // Bar 7-8: Natural 12F & 7F harmonics + lush final G major thumb roll with long studio tail
@@ -1279,7 +1280,7 @@ fn render_12_eval_dynamic_fingerstyle_ballad(out_dir: &Path) {
         let id = tl.alloc_id();
         tl.push_sec(
             t + delay,
-            GuitarEvent::NoteOn {
+            PlayEvent::NoteOn {
                 event_id: id,
                 pitch_semitones: OPEN_STD[(s - 1) as usize],
                 velocity: 0.72 + 0.03 * (k as f32),

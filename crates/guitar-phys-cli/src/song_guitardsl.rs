@@ -6,7 +6,8 @@ use acoustic_guitar_core::generated_profiles::{PROFILE_STEEL_DREADNOUGHT, PROFIL
 use plucked_string_core::math::Rng;
 use plucked_string_core::string_wg::{Articulation, PickDirection};
 use plucked_string_core::strum::{chord_change_lift_sec, plan_strum, StrumParams, StrumStroke};
-use acoustic_guitar_core::{GuitarEngine, GuitarEvent, GuitarParamId};
+use acoustic_guitar_core::{GuitarEngine, GuitarParamId};
+use plucked_string_core::event::PlayEvent;
 
 use crate::{save_and_report, Timeline, OPEN_STD, SAMPLE_RATE};
 
@@ -423,7 +424,7 @@ pub fn render_gozen0jino_page(guitardsl_path: &Path, out_dir: &Path, strum_param
                         if voicing[s_idx].is_none() || voicing[s_idx] != prev_voicing[s_idx] {
                             rhythm_tl.push_sec(
                                 release_t,
-                                GuitarEvent::NoteOff {
+                                PlayEvent::NoteOff {
                                     event_id: old_id,
                                     release_velocity: 0.45,
                                 },
@@ -479,7 +480,7 @@ pub fn render_gozen0jino_page(guitardsl_path: &Path, out_dir: &Path, strum_param
             let norm_pick_pos = ((eff_pick_pos - 0.05) / 0.45).clamp(0.0, 1.0);
             rhythm_tl.push_sec(
                 (tok_time - 0.004).max(0.0),
-                GuitarEvent::ControllerPickPosition(norm_pick_pos),
+                PlayEvent::ControllerPickPosition(norm_pick_pos),
             );
 
             for hit in plan.as_slice() {
@@ -613,14 +614,14 @@ pub fn render_gozen0jino_page(guitardsl_path: &Path, out_dir: &Path, strum_param
                         if vib_end > vib_start + 0.04 {
                             lead_tl.push_sec(
                                 vib_start,
-                                GuitarEvent::Vibrato {
+                                PlayEvent::Vibrato {
                                     event_id: id,
                                     depth_norm: if mn.beats >= 1.4 { 0.55 } else { 0.44 },
                                 },
                             );
                             lead_tl.push_sec(
                                 vib_end,
-                                GuitarEvent::Vibrato {
+                                PlayEvent::Vibrato {
                                     event_id: id,
                                     depth_norm: 0.0,
                                 },
