@@ -27,6 +27,8 @@ flowchart TD
     MANDOLIN --> CLI
     PARTS --> TWELVE["crates/twelve-string-core\n(#![no_std], 12弦ギターの DSP エンジン)"]
     TWELVE --> CLI
+    PARTS --> BANJO["crates/banjo-core\n(#![no_std], バンジョーの DSP エンジン)"]
+    BANJO --> CLI
     ABASS --> CLI
     CORE --> WASM
     CORE --> CLI["crates/guitar-phys-cli\n(48 kHz WAV & .guitardsl レンダラ)"]
@@ -36,7 +38,7 @@ flowchart TD
 | クレート / ディレクトリ | 環境 | 責務 |
 | --- | --- | --- |
 | `crates/soraoto-plugin-abi` | `#![no_std]` | ABI 1.0 `repr(C)` 構造体、決定論的 CBOR コーデック、LIFO 固定アリーナ（`FixedArena`） |
-| `crates/plucked-string-core` | `#![no_std]` | 撥弦楽器に共通の部品（`FrettedString`, `PhysicalString`, `BodyConvolver`, `BridgeCoupling`, `OutputLeveler`, `Shelf`, `StringAllocator`, `strum`, `StringPlayer`, `Course`, `PickupSet`, `PickupCircuit`, `BodyModes`, `SoundBox`, `SoundBoard`, `PlayEvent`, `math`, `simd`）と、弦・励振・ブリッジのプロファイルの型。楽器固有の値や IR は持たない |
+| `crates/plucked-string-core` | `#![no_std]` | 撥弦楽器に共通の部品（`FrettedString`, `PhysicalString`, `BodyConvolver`, `BridgeCoupling`, `OutputLeveler`, `Shelf`, `StringAllocator`, `strum`, `StringPlayer`, `Course`, `PickupSet`, `PickupCircuit`, `BodyModes`, `SoundBox`, `SoundBoard`, `DrumHead`, `PlayEvent`, `math`, `simd`）と、弦・励振・ブリッジのプロファイルの型。楽器固有の値や IR は持たない |
 | `crates/acoustic-guitar-core` | `#![no_std]` | ABI 非依存の 6 弦アコースティックギター（`GuitarEngine`）。機種のプロファイルと Body IR を持ち、共通の部品を組み合わせる |
 | `crates/electric-guitar-core` | `#![no_std]` | ABI 非依存のエレキギター（`ElectricGuitarEngine`）。弦からジャックまでを計算する。仕様は [エレキギター仕様書](../specs/electric-guitar-spec.md) |
 | `crates/electric-bass-core` | `#![no_std]` | ABI 非依存のエレキベース（`ElectricBassEngine`）。弦からジャックまでを計算する。仕様は [エレキベース仕様書](../specs/electric-bass-spec.md) |
@@ -45,6 +47,7 @@ flowchart TD
 | `crates/ukulele-core` | `#![no_std]` | ABI 非依存のウクレレ（`UkuleleEngine`）。弦の値を太さと材料から求め、弦と胴を同時に解き、左右の音を出す。仕様は [ウクレレ仕様書](../specs/ukulele-spec.md) |
 | `crates/mandolin-core` | `#![no_std]` | ABI 非依存のマンドリン（`MandolinEngine`）。複弦 4 組と胴を同時に解き、左右の音を出す。仕様は [マンドリン仕様書](../specs/mandolin-spec.md) |
 | `crates/twelve-string-core` | `#![no_std]` | ABI 非依存の 12 弦ギター（`TwelveStringEngine`）。オクターブと同音の複弦 6 組と胴を同時に解き、左右の音を出す。仕様は [12弦ギター仕様書](../specs/twelve-string-spec.md) |
+| `crates/banjo-core` | `#![no_std]` | ABI 非依存のバンジョー（`BanjoEngine`）。弦、駒、張った膜を同時に解き、左右の音を出す。仕様は [バンジョー仕様書](../specs/banjo-spec.md) |
 | `crates/guitar-phys-wasm` | `#![no_std]` `cdylib` | ゼロインポート Core Wasm プラグイン。14 個の `soraoto_plugin_*` エクスポートと 1 MiB 固定アリーナを提供 |
 | `crates/guitar-phys-cli` | `std` | ネイティブ 48 kHz 16-bit（TPDF ディザ付き）ステレオ WAV レンダラ＆`.guitardsl` デュオ再生 |
 | `tools/` | Python 3 | メタデータ・CBOR・Rust プロファイル生成、8 本の 6144-tap Body IR 合成、WASM セクション埋込、9 カテゴリ WAV 監査 |
@@ -53,7 +56,7 @@ flowchart TD
 - **`acoustic-guitar-core` の完全 ABI 非依存性**: 入力イベントは純粋な Rust Enum（`PlayEvent`）で抽象化されており、WASM プラグイン・ネイティブ CLI のどちらも同一のビット決定論的 DSP を駆動できる。
 - **共通の部品は 1 つのクレートにまとめる**: 部品どうしの結合が強く、別々に公開する相手もいないため、部品ごとにはクレートを分けず、モジュールで分ける。クレートを分けるのは楽器ごとで、`SuperSynth` のように部品を直接組み合わせる利用者もいる。
 - **弦のモデルは 2 つある**: アコースティックギターは `PhysicalString`、これから足す楽器は `FrettedString` を使う。選んだ理由は [弦の計算方式](string-method.md) を参照。
-- **胴のモデルは 2 つある**: アコースティックギターは IR を畳み込む `BodyConvolver`、`FrettedString` を使うアコースティック楽器は振動モードの `SoundBoard` を使う。後者は箱の寸法から値を作り、弦と同じサンプルの中で解く。
+- **胴のモデルは 2 つある**: アコースティックギターは IR を畳み込む `BodyConvolver`、`FrettedString` を使うアコースティック楽器は振動モードの `SoundBoard` を使う。後者は箱の寸法から値を作り、弦と同じサンプルの中で解く。`SoundBoard`のモードは、木の箱なら`SoundBox`、張った膜なら`DrumHead`が作る。
 - **奏法は力と接触で作る**: `FrettedString` を使う楽器は `StringPlayer` で弾く。奏法ごとの音の加工は持たず、弦を引く力、触れる指、長さと張力の変化に置き換える。
 - **複弦は弦を1本ずつ解く**: 一緒に押さえて弾く弦は`Course`にまとめ、同じ駒につなぐ。うなりと2段階の減衰は、弦と胴の結合から生まれる。
 - **イベントは全楽器で同じ**: `PlayEvent` を使う。
