@@ -9,4 +9,5 @@ crate-type = ["cdylib"]
 
 [dependencies]
 soraoto-plugin-abi = { path = "../soraoto-plugin-abi" }
-guitar-phys-core = { path = "../guitar-phys-core" }
+acoustic-guitar-core = { path = "../acoustic-guitar-core" }
+plucked-string-core = { path = "../plucked-string-core" }

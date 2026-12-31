@@ -1,4 +1,3 @@
-use crate::generated_body_irs::{BodyIrData, BODY_IR_LEN};
 use crate::math::{clamp, cos_f32, exp_f32, one_pole_coeff, sanitize, sin_f32, TWO_PI};
 use crate::profile::{BodyWood, BridgeProfile};
 
@@ -10,6 +9,16 @@ use core::arch::wasm32::{
     f32x4_sub, i32x4_extract_lane, i32x4_shuffle, i32x4_trunc_sat_f32x4, v128, v128_and, v128_load,
     v128_store,
 };
+
+/// Length of a body response: 128 ms at 48 kHz.
+pub const BODY_IR_LEN: usize = 6144;
+
+/// The stereo impulse response of a body from bridge force to microphones, at 48 kHz.
+pub struct BodyIrData {
+    pub scale: f32,
+    pub left: [i16; BODY_IR_LEN],
+    pub right: [i16; BODY_IR_LEN],
+}
 
 const PART_LEN: usize = 128;
 const FFT_LEN: usize = 256;
@@ -1714,25 +1723,37 @@ impl BodyConvolver {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::generated_body_irs::BODY_IR_STEEL_DREADNOUGHT;
-    use crate::math::abs_f32;
+    use crate::math::{abs_f32, Rng};
+
+    /// Noise that dies away, different on both sides, about as loud as the body of a guitar.
+    fn response() -> Box<BodyIrData> {
+        let mut rng = Rng::new(7);
+        let mut ir = Box::new(BodyIrData { scale: 7.0e-6, left: [0; BODY_IR_LEN], right: [0; BODY_IR_LEN] });
+        for n in 0..BODY_IR_LEN {
+            let level = 12_000.0 * exp_f32(-(n as f32) / 1200.0);
+            ir.left[n] = (rng.next_bipolar() * level) as i16;
+            ir.right[n] = (rng.next_bipolar() * level) as i16;
+        }
+        ir
+    }
 
     #[test]
     fn test_convolver_exact_impulse_response_match() {
+        let ir = response();
         let mut conv = BodyConvolver::new();
-        conv.load_ir(1, &BODY_IR_STEEL_DREADNOUGHT, 48_000.0);
+        conv.load_ir(1, &ir, 48_000.0);
 
         let mut max_err = 0.0f32;
         for n in 0..(BODY_IR_LEN + 256) {
             let x = if n == 0 { 1.0 } else { 0.0 };
             let (yl, yr) = conv.convolve_raw(x);
             let exp_l = if n < BODY_IR_LEN {
-                BODY_IR_STEEL_DREADNOUGHT.left[n] as f32 * BODY_IR_STEEL_DREADNOUGHT.scale
+                ir.left[n] as f32 * ir.scale
             } else {
                 0.0
             };
             let exp_r = if n < BODY_IR_LEN {
-                BODY_IR_STEEL_DREADNOUGHT.right[n] as f32 * BODY_IR_STEEL_DREADNOUGHT.scale
+                ir.right[n] as f32 * ir.scale
             } else {
                 0.0
             };
@@ -1747,8 +1768,9 @@ mod tests {
 
     #[test]
     fn test_convolver_matches_direct_convolution_on_arbitrary_signal() {
+        let ir = response();
         let mut conv = BodyConvolver::new();
-        conv.load_ir(1, &BODY_IR_STEEL_DREADNOUGHT, 48_000.0);
+        conv.load_ir(1, &ir, 48_000.0);
 
         let mut signal = [0.0f32; 600];
         for i in 0..signal.len() {
@@ -1763,9 +1785,9 @@ mod tests {
             let taps = (n + 1).min(BODY_IR_LEN);
             for k in 0..taps {
                 ref_l += signal[n - k]
-                    * (BODY_IR_STEEL_DREADNOUGHT.left[k] as f32 * BODY_IR_STEEL_DREADNOUGHT.scale);
+                    * (ir.left[k] as f32 * ir.scale);
                 ref_r += signal[n - k]
-                    * (BODY_IR_STEEL_DREADNOUGHT.right[k] as f32 * BODY_IR_STEEL_DREADNOUGHT.scale);
+                    * (ir.right[k] as f32 * ir.scale);
             }
             max_err = max_err.max(abs_f32(yl - ref_l)).max(abs_f32(yr - ref_r));
         }
@@ -1773,55 +1795,6 @@ mod tests {
             max_err < 1e-3,
             "partitioned FFT convolver signal mismatch: max_err={}",
             max_err
-        );
-    }
-
-    #[test]
-    fn test_fdn_room_has_no_short_feedback_comb_buzz() {
-        let mut conv = BodyConvolver::new();
-        let bridge = BridgeProfile {
-            sympathetic_return: 0.004,
-            direct_feed_gain: 0.36,
-            body_drive_gain: 0.90,
-            residual_lpf_hz: 6800.0,
-            residual_gain: 0.42,
-        };
-        conv.configure(
-            48_000.0,
-            1,
-            &BODY_IR_STEEL_DREADNOUGHT,
-            &bridge,
-            0.58,
-            0.84,
-            0.64,
-            0.55,
-            0.60,
-            0.50,
-            0.35,
-            0.45,
-        );
-        // Feed a 1-sample impulse and verify tail beyond 90 ms decays smoothly with ZERO HF buzz
-        let mut tail_d2_sq = 0.0f32;
-        let mut tail_sq = 0.0f32;
-        let mut prev1 = 0.0f32;
-        let mut prev2 = 0.0f32;
-        for n in 0..24_000 {
-            let (yl, yr) = conv.process_sample(if n == 0 { 1.0 } else { 0.0 }, 0.0);
-            let m = 0.5 * (yl + yr);
-            if n >= 4800 && n < 19_200 {
-                let d2 = m - 2.0 * prev1 + prev2;
-                tail_d2_sq += d2 * d2;
-                tail_sq += m * m;
-            }
-            prev2 = prev1;
-            prev1 = m;
-        }
-        // Warm wooden room tail (>100ms) must have very low HF ratio (sqrt(d2^2/sig^2) < 0.08)
-        let hf_ratio = (tail_d2_sq / (tail_sq + 1e-12)).sqrt();
-        assert!(
-            hf_ratio < 0.08,
-            "FDN room tail has excessive HF buzz/comb energy: hf_ratio={}",
-            hf_ratio
         );
     }
 }

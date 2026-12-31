@@ -11,7 +11,8 @@
 ```mermaid
 flowchart TD
     META["metadata/\n(descriptor.json, presets.json, interface.soraoto)"] --> GEN["tools/generate_metadata.py\ntools/generate_body_irs.py"]
-    GEN --> CORE["crates/guitar-phys-core\n(#![no_std], ABI 非依存 DSP エンジン)"]
+    PARTS["crates/plucked-string-core\n(#![no_std], 撥弦楽器に共通の物理モデル)"] --> CORE
+    GEN --> CORE["crates/acoustic-guitar-core\n(#![no_std], ABI 非依存 DSP エンジン)"]
     GEN --> WASM["crates/guitar-phys-wasm\n(#![no_std] cdylib, 0 imports)"]
     ABI["crates/soraoto-plugin-abi\n(#![no_std] repr(C) ABI 1.0, CBOR, LIFO Arena)"] --> WASM
     CORE --> WASM
@@ -22,13 +23,15 @@ flowchart TD
 | クレート / ディレクトリ | 環境 | 責務 |
 | --- | --- | --- |
 | `crates/soraoto-plugin-abi` | `#![no_std]` | ABI 1.0 `repr(C)` 構造体、決定論的 CBOR コーデック、LIFO 固定アリーナ（`FixedArena`） |
-| `crates/guitar-phys-core` | `#![no_std]` | ABI 非依存の 6 弦物理ギター DSP（`GuitarEngine`, `PhysicalString`, `BodyConvolver`, `StringAllocator`, `strum`, `math`） |
+| `crates/plucked-string-core` | `#![no_std]` | 撥弦楽器に共通の部品（`PhysicalString`, `BodyConvolver`, `BridgeCoupling`, `OutputLeveler`, `StringAllocator`, `strum`, `math`）と、弦・励振・ブリッジのプロファイルの型。楽器固有の値や IR は持たない |
+| `crates/acoustic-guitar-core` | `#![no_std]` | ABI 非依存の 6 弦アコースティックギター（`GuitarEngine`）。機種のプロファイルと Body IR を持ち、共通の部品を組み合わせる |
 | `crates/guitar-phys-wasm` | `#![no_std]` `cdylib` | ゼロインポート Core Wasm プラグイン。14 個の `soraoto_plugin_*` エクスポートと 1 MiB 固定アリーナを提供 |
 | `crates/guitar-phys-cli` | `std` | ネイティブ 48 kHz 16-bit（TPDF ディザ付き）ステレオ WAV レンダラ＆`.guitardsl` デュオ再生 |
 | `tools/` | Python 3 | メタデータ・CBOR・Rust プロファイル生成、8 本の 6144-tap Body IR 合成、WASM セクション埋込、9 カテゴリ WAV 監査 |
 | `tests/wasm/` | Node.js | WASM ABI 1.0 適合性・カスタムセクション一致・全 10 プリセット発音・ビット決定性テスト |
 
-- **`guitar-phys-core` の完全 ABI 非依存性**: 入力イベントは純粋な Rust Enum（`GuitarEvent`）で抽象化されており、WASM プラグイン・ネイティブ CLI・将来の `SuperSynth` のすべてが同一のビット決定論的 DSP を駆動できる。
+- **`acoustic-guitar-core` の完全 ABI 非依存性**: 入力イベントは純粋な Rust Enum（`GuitarEvent`）で抽象化されており、WASM プラグイン・ネイティブ CLI のどちらも同一のビット決定論的 DSP を駆動できる。
+- **共通の部品は 1 つのクレートにまとめる**: 部品どうしの結合が強く、別々に公開する相手もいないため、部品ごとにはクレートを分けず、モジュールで分ける。クレートを分けるのは楽器ごとで、`SuperSynth` のように部品を直接組み合わせる利用者もいる。
 - **完全 `#![no_std]`・ヒープ確保ゼロ**: 遅延線・FFT バッファ・周波数遅延線・FDN・パラメータ配列はすべて固定長配列として静的確保され、オーディオコールバック上の動的メモリ確保（`alloc`）は一切存在しない。
 
 ---
@@ -79,7 +82,7 @@ stateDiagram-v2
 
 ## 3. WASM `simd128` 最適化とリアルタイム性能設計
 
-### 3.1 分岐なし SIMD 数学近似 (`crates/guitar-phys-core/src/math.rs`)
+### 3.1 分岐なし SIMD 数学近似 (`crates/plucked-string-core/src/math.rs`)
 
 外部クレート・ホストインポートゼロのまま `core::arch::wasm32` で 4 レーン並列の高速数学関数を実装している。
 
@@ -140,10 +143,10 @@ flowchart TD
     M1["metadata/descriptor.json"] --> GEN["tools/generate_metadata.py"]
     M2["metadata/presets.json"] --> GEN
     GEN --> CBOR["target/generated/guitar-phys_descriptor.cbor"]
-    GEN --> PROF["crates/guitar-phys-core/src/generated_profiles.rs"]
+    GEN --> PROF["crates/acoustic-guitar-core/src/generated_profiles.rs"]
     GEN --> DESC["crates/guitar-phys-wasm/src/generated_descriptor.rs"]
 
-    IRGEN["tools/generate_body_irs.py\n(4 Models × Rosewood/Mahogany = 8 IRs)"] --> IRS["crates/guitar-phys-core/src/generated_body_irs.rs"]
+    IRGEN["tools/generate_body_irs.py\n(4 Models × Rosewood/Mahogany = 8 IRs)"] --> IRS["crates/acoustic-guitar-core/src/generated_body_irs.rs"]
 
     PROF --> BUILD["cargo build -p guitar-phys-wasm\n--target wasm32-unknown-unknown --release"]
     DESC --> BUILD
