@@ -4,10 +4,12 @@
 
 pub mod profile;
 
+use core::mem::MaybeUninit;
 use plucked_string_core::allocator::StringAllocator;
 use plucked_string_core::drum_head::HEAD_MODES;
 use plucked_string_core::dynamics::{soft_ceil, Shelf};
 use plucked_string_core::event::PlayEvent;
+use plucked_string_core::instrument::{Fretboard, Instrument};
 use plucked_string_core::math::{clamp, exp2_f32, exp_f32, floor_f32, midi_to_hz, sqrt_f32, Rng};
 use plucked_string_core::player::{Hands, Note, StringPlayer};
 use plucked_string_core::sound_box::{detuning, BoxMode, SoundBoard};
@@ -101,6 +103,9 @@ impl BanjoParamId {
     }
 }
 
+/// Chance starts here again after each `reset`, so the same notes give the same sound.
+const SEED: u64 = 0x5eed_ba27;
+
 pub struct BanjoEngine {
     sample_rate: f32,
     values: [f32; BanjoParamId::ALL.len()],
@@ -125,33 +130,46 @@ pub struct BanjoEngine {
 
 impl BanjoEngine {
     pub fn new(model: Model) -> Self {
+        let mut slot = MaybeUninit::uninit();
+        Self::init(&mut slot, model);
+        // SAFETY: `init` made it.
+        unsafe { slot.assume_init() }
+    }
+
+    /// The same in memory of the caller. The engine is too large for a small stack, such as that of a plugin.
+    pub fn init(slot: &mut MaybeUninit<Self>, model: Model) -> &mut Self {
         let mut values = [0.0; BanjoParamId::ALL.len()];
         for (v, id) in values.iter_mut().zip(BanjoParamId::ALL) {
             *v = id.range().2;
         }
         values[BanjoParamId::Model as usize - 1] = model as i32 as f32;
-        let mut e = Self {
-            sample_rate: 48_000.0,
-            values,
-            tuning: *model.tuning(),
-            players: core::array::from_fn(|s| {
+        let at = slot.as_mut_ptr();
+        // SAFETY: `at` is valid for writes, and nothing is read before it is written.
+        unsafe {
+            (&raw mut (*at).sample_rate).write(48_000.0);
+            (&raw mut (*at).values).write(values);
+            (&raw mut (*at).tuning).write(*model.tuning());
+            for s in 0..STRING_COUNT {
                 let (spec, roughness) = string_spec(&Setup { model, strings: StringSet::Steel, capo: 0, damping: 1.0, stiffness: 1.0, buzz: 0.4 }, s);
-                StringPlayer::new(spec, roughness)
-            }),
-            allocator: StringAllocator::new(),
-            body: SoundBoard::new(),
-            modes: [[BoxMode::default(); 4]; BODY_LANES],
-            body_due: true,
-            since_tuned: u32::MAX,
-            impedance: 0.0,
-            shelf: Shelf::default(),
-            gain: 0.0,
-            palm_mute: 0.0,
-            let_ring: 0.0,
-            damper: 0.0,
-            pick_position: None,
-            rng: Rng::new(0x5eed_ba27),
-        };
+                StringPlayer::init_at(&raw mut (*at).players[s], spec, roughness);
+            }
+            (&raw mut (*at).allocator).write(StringAllocator::new());
+            (&raw mut (*at).body).write(SoundBoard::new());
+            (&raw mut (*at).modes).write([[BoxMode::default(); 4]; BODY_LANES]);
+            (&raw mut (*at).body_due).write(true);
+            (&raw mut (*at).since_tuned).write(u32::MAX);
+            (&raw mut (*at).impedance).write(0.0);
+            (&raw mut (*at).shelf).write(Shelf::default());
+            (&raw mut (*at).gain).write(0.0);
+            (&raw mut (*at).palm_mute).write(0.0);
+            (&raw mut (*at).let_ring).write(0.0);
+            (&raw mut (*at).damper).write(0.0);
+            (&raw mut (*at).pick_position).write(None);
+            (&raw mut (*at).rng).write(Rng::new(SEED));
+        }
+        // SAFETY: every field is written; this list does not compile when one is missing.
+        let e = unsafe { slot.assume_init_mut() };
+        let Self { sample_rate: _, values: _, tuning: _, players: _, allocator: _, body: _, modes: _, body_due: _, since_tuned: _, impedance: _, shelf: _, gain: _, palm_mute: _, let_ring: _, damper: _, pick_position: _, rng: _ } = e;
         e.prepare(48_000.0);
         e
     }
@@ -232,6 +250,7 @@ impl BanjoEngine {
         self.body.reset();
         self.gain = self.get(BanjoParamId::MasterGain);
         (self.palm_mute, self.let_ring, self.damper, self.pick_position) = (0.0, 0.0, 0.0, None);
+        self.rng = Rng::new(SEED);
     }
 
     pub fn model(&self) -> Model {
@@ -414,6 +433,42 @@ impl BanjoEngine {
     }
 }
 
+impl Instrument for BanjoEngine {
+    fn set(&mut self, id: u32, value: f32) {
+        if let Some(id) = BanjoParamId::from_u32(id) {
+            self.set_param(id, value);
+        }
+    }
+    fn range(id: u32) -> Option<(f32, f32, f32)> {
+        BanjoParamId::from_u32(id).map(BanjoParamId::range)
+    }
+    fn prepare(&mut self, sample_rate: f32) {
+        self.prepare(sample_rate);
+    }
+    fn reset(&mut self) {
+        self.reset();
+    }
+    fn handle_event(&mut self, event: PlayEvent) {
+        self.handle_event(event);
+    }
+    fn process_block(&mut self, left: &mut [f32], right: &mut [f32]) {
+        self.process_block(left, right);
+    }
+    fn is_sounding(&self) -> bool {
+        self.is_sounding()
+    }
+    // The short string is not fretted in a chord.
+    fn fretboard(&self) -> Fretboard {
+        Fretboard::new(&self.tuning.map(|p| p + self.capo() as f32)[..self.string_count()], |s| if s == 4 { 0 } else { self.model().frets(s) - self.capo() })
+    }
+    fn string_of(&self, event_id: u64) -> Option<usize> {
+        self.players.iter().position(|p| p.event_id() == event_id && p.string.is_awake())
+    }
+    fn free_pick_position(&mut self) {
+        self.pick_position = None;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -553,10 +608,12 @@ mod tests {
                 string: Some(s as u8 + 1), fret: Some(fret), pick_direction: PickDirection::Down, harmonic_node: 0 });
             run(&mut e, 0.1);
             let x = run(&mut e, 0.4);
-            let level = |f: f64| {
+            let exact = |f: f64| {
                 let p = |q: f64| x.iter().enumerate().fold(0.0, |a, (n, v)| a + *v as f64 * (std::f64::consts::TAU * (f * n as f64 / 48_000.0 + q)).cos());
                 p(0.0).hypot(p(0.25))
             };
+            // The head pulls a note some cents off, which is more than the width of one line of this spectrum.
+            let level = |f: f64| (-3..=3).map(|c| exact(f * 2f64.powf(c as f64 / 120.0))).fold(0.0, f64::max);
             let f = midi_to_hz(pitch) as f64;
             assert!([0.89, 0.944, 1.059, 1.12].iter().all(|r| level(f) + level(2.0 * f) > 3.0 * (level(r * f) + level(2.0 * r * f))), "{s} {fret}");
         }

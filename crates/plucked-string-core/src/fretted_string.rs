@@ -246,6 +246,17 @@ impl<const LEN: usize> FrettedString<LEN> {
         }
     }
 
+    /// Makes a string at `at`, where nothing has to be yet, without a copy of it on the stack. Call [`prepare`](Self::prepare) afterwards.
+    ///
+    /// # Safety
+    /// `at` must be valid for writes and aligned.
+    pub unsafe fn init_at(at: *mut Self, spec: FrettedStringSpec) {
+        // Everything but these two is made of numbers and flags that start at zero, as in `new`.
+        at.write_bytes(0, 1);
+        (&raw mut (*at).spec).write(spec);
+        (&raw mut (*at).turn).write([1.0, 0.0]);
+    }
+
     /// Puts another string on, in place: a string is too large to pass over a small stack. Call [`prepare`](Self::prepare) afterwards.
     pub fn refit(&mut self, spec: FrettedStringSpec) {
         self.spec = spec;
@@ -268,6 +279,10 @@ impl<const LEN: usize> FrettedString<LEN> {
         self.silence();
         (self.mute, self.mute_hf, self.mute_now, self.mute_hf_now) = (0.0, 0.0, 0.0, 0.0);
         self.clock = 0;
+        // With the ring empty these only decide about the last bits, but the same notes must give the same bits.
+        (self.pos, self.bridge_at, self.bridge_part) = (0, 0, 0.0);
+        (self.allpass, self.allpass_target, self.heights_stale) = (0.0, 0.0, true);
+        self.known = [f32::NAN; 6];
         self.note(self.spec.open_midi, 0.0);
     }
 
@@ -309,6 +324,10 @@ impl<const LEN: usize> FrettedString<LEN> {
     pub fn set_mute(&mut self, decay: f32, decay_hf: f32) {
         self.mute = decay.max(0.0);
         self.mute_hf = decay_hf.max(0.0);
+    }
+
+    pub fn spec(&self) -> &FrettedStringSpec {
+        &self.spec
     }
 
     pub fn is_awake(&self) -> bool {

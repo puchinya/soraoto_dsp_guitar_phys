@@ -10,7 +10,6 @@ members = [
     "crates/upright-bass-core",
     "crates/ukulele-core",
     "crates/mandolin-core",
-    "crates/mandolin-core",
     "crates/twelve-string-core",
     "crates/banjo-core",
     "crates/guitar-phys-wasm",

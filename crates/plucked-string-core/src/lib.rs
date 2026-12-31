@@ -11,6 +11,7 @@ pub mod drum_head;
 pub mod dynamics;
 pub mod event;
 pub mod fretted_string;
+pub mod instrument;
 pub mod math;
 pub mod pickup;
 pub mod pickup_set;

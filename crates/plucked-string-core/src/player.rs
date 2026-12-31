@@ -168,6 +168,28 @@ impl<const LEN: usize> StringPlayer<LEN> {
         }
     }
 
+    /// Makes a player at `at`, where nothing has to be yet, without a copy of it on the stack. Call [`prepare`](Self::prepare) afterwards.
+    ///
+    /// # Safety
+    /// `at` must be valid for writes and aligned.
+    pub unsafe fn init_at(at: *mut Self, spec: FrettedStringSpec, roughness: f32) {
+        // What is not written below starts at zero, as in `new`. The first value of each enum in here is 0.
+        at.write_bytes(0, 1);
+        FrettedString::init_at(&raw mut (*at).string, spec);
+        (&raw mut (*at).length_m).write(spec.length_m);
+        (&raw mut (*at).smooth).write(matches!(spec.neck.surface, NeckSurface::Smooth(_)));
+        (&raw mut (*at).roughness).write(roughness);
+        (&raw mut (*at).sample_rate).write(48_000.0);
+        (&raw mut (*at).articulation).write(Articulation::Normal);
+        (&raw mut (*at).base_pitch).write(spec.open_midi);
+        (&raw mut (*at).slide_step).write(1);
+        (&raw mut (*at).slide_grain).write(1.0);
+        (&raw mut (*at).stroke.pull).write(1.0);
+        (&raw mut (*at).stroke.release).write(1.0);
+        (&raw mut (*at).thumb.mass_kg).write(1.0);
+        (&raw mut (*at).staccato_at).write(u32::MAX);
+    }
+
     /// Puts another string on. Call [`prepare`](Self::prepare) afterwards.
     pub fn refit(&mut self, spec: FrettedStringSpec, roughness: f32) {
         self.string.refit(spec);
@@ -196,6 +218,9 @@ impl<const LEN: usize> StringPlayer<LEN> {
         self.squeak = 0.0;
         self.palm = 0.0;
         self.touching = Touch::default();
+        (self.stop, self.slide_offset, self.noise_state, self.vibrato_phase, self.age) = (0.0, 0.0, 0.0, 0.0, 0);
+        // Another string can wake this one before it has a note of its own.
+        (self.base_pitch, self.drift) = (self.string.spec().open_midi, 0.0);
         self.release_decay = 0.0;
         self.staccato_at = u32::MAX;
         (self.bend, self.bend_target, self.vibrato, self.vibrato_target, self.pressure) = (0.0, 0.0, 0.0, 0.0, 0.0);
@@ -536,6 +561,18 @@ mod tests {
         }, 1.0));
         p.prepare(SR);
         p
+    }
+
+    /// Another string wakes it through the bridge. It has to ring at its own open pitch, also after a capo or another string was put on.
+    #[test]
+    fn a_new_string_has_its_own_pitch_before_its_first_note() {
+        let mut p = player();
+        p.refit(FrettedStringSpec { open_midi: 50.0, ..*p.string.spec() }, 1.0);
+        p.prepare(SR);
+        assert_eq!((p.base_pitch, p.drift), (50.0, 0.0));
+        p.start(&note(57.0, 7.0, Articulation::Normal), &HANDS, &mut Rng::new(3));
+        p.reset();
+        assert_eq!((p.base_pitch, p.drift), (50.0, 0.0));
     }
 
     fn note(pitch: f32, stop: f32, articulation: Articulation) -> Note {

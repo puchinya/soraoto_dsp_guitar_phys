@@ -4,10 +4,12 @@
 
 pub mod profile;
 
+use core::mem::MaybeUninit;
 use plucked_string_core::allocator::StringAllocator;
 use plucked_string_core::body_modes::BodyModes;
 use plucked_string_core::dynamics::soft_ceil;
 use plucked_string_core::event::PlayEvent;
+use plucked_string_core::instrument::{Fretboard, Instrument};
 use plucked_string_core::math::{abs_f32, clamp, exp2_f32, exp_f32, floor_f32, Rng, TWO_PI};
 use plucked_string_core::pickup_set::PickupSet;
 use plucked_string_core::player::{Hands, Note, StringPlayer};
@@ -123,6 +125,9 @@ impl Preamp {
     }
 }
 
+/// Chance starts here again after each `reset`, so the same notes give the same sound.
+const SEED: u64 = 0x5eed_ba55;
+
 pub struct ElectricBassEngine {
     sample_rate: f32,
     values: [f32; ElectricBassParamId::ALL.len()],
@@ -146,35 +151,48 @@ pub struct ElectricBassEngine {
 
 impl ElectricBassEngine {
     pub fn new(model: Model) -> Self {
+        let mut slot = MaybeUninit::uninit();
+        Self::init(&mut slot, model);
+        // SAFETY: `init` made it.
+        unsafe { slot.assume_init() }
+    }
+
+    /// The same in memory of the caller. The engine is too large for a small stack, such as that of a plugin.
+    pub fn init(slot: &mut MaybeUninit<Self>, model: Model) -> &mut Self {
         let p = profile(model);
         let mut values = [0.0; ElectricBassParamId::ALL.len()];
         for (v, id) in values.iter_mut().zip(ElectricBassParamId::ALL) {
             *v = id.range().2;
         }
         values[ElectricBassParamId::Model as usize - 1] = model as i32 as f32;
-        let mut e = Self {
-            sample_rate: 48_000.0,
-            values,
-            tuning: STANDARD_TUNING,
-            profile: p,
-            players: core::array::from_fn(|s| {
+        let at = slot.as_mut_ptr();
+        // SAFETY: `at` is valid for writes, and nothing is read before it is written.
+        unsafe {
+            (&raw mut (*at).sample_rate).write(48_000.0);
+            (&raw mut (*at).values).write(values);
+            (&raw mut (*at).tuning).write(STANDARD_TUNING);
+            (&raw mut (*at).profile).write(p);
+            for s in 0..STRING_COUNT {
                 let (spec, roughness) = string_spec(p, &Setup { strings: StringSet::Round, fretless: false, damping: 1.0, stiffness: 1.0, buzz: 0.4 }, s);
-                StringPlayer::new(spec, roughness)
-            }),
-            four: StringAllocator::new(),
-            five: StringAllocator::new(),
-            modes: BodyModes::new(),
-            pickups: PickupSet::new(),
-            preamp: Preamp::default(),
-            circuit_stale: true,
-            gain: 0.0,
-            bridge_speed: 0.0,
-            palm_mute: 0.0,
-            let_ring: 0.0,
-            damper: 0.0,
-            pick_position: None,
-            rng: Rng::new(0x5eed_ba55),
-        };
+                StringPlayer::init_at(&raw mut (*at).players[s], spec, roughness);
+            }
+            (&raw mut (*at).four).write(StringAllocator::new());
+            (&raw mut (*at).five).write(StringAllocator::new());
+            (&raw mut (*at).modes).write(BodyModes::new());
+            (&raw mut (*at).pickups).write(PickupSet::new());
+            (&raw mut (*at).preamp).write(Preamp::default());
+            (&raw mut (*at).circuit_stale).write(true);
+            (&raw mut (*at).gain).write(0.0);
+            (&raw mut (*at).bridge_speed).write(0.0);
+            (&raw mut (*at).palm_mute).write(0.0);
+            (&raw mut (*at).let_ring).write(0.0);
+            (&raw mut (*at).damper).write(0.0);
+            (&raw mut (*at).pick_position).write(None);
+            (&raw mut (*at).rng).write(Rng::new(SEED));
+        }
+        // SAFETY: every field is written; this list does not compile when one is missing.
+        let e = unsafe { slot.assume_init_mut() };
+        let Self { sample_rate: _, values: _, tuning: _, profile: _, players: _, four: _, five: _, modes: _, pickups: _, preamp: _, circuit_stale: _, gain: _, bridge_speed: _, palm_mute: _, let_ring: _, damper: _, pick_position: _, rng: _ } = e;
         e.prepare(48_000.0);
         e
     }
@@ -255,6 +273,7 @@ impl ElectricBassEngine {
         self.gain = self.get(ElectricBassParamId::MasterGain);
         self.bridge_speed = 0.0;
         (self.palm_mute, self.let_ring, self.damper, self.pick_position) = (0.0, 0.0, 0.0, None);
+        self.rng = Rng::new(SEED);
     }
 
     fn tune_body(&mut self) {
@@ -413,6 +432,41 @@ impl ElectricBassEngine {
             self.bridge_speed = 0.0;
             self.modes.reset();
         }
+    }
+}
+
+impl Instrument for ElectricBassEngine {
+    fn set(&mut self, id: u32, value: f32) {
+        if let Some(id) = ElectricBassParamId::from_u32(id) {
+            self.set_param(id, value);
+        }
+    }
+    fn range(id: u32) -> Option<(f32, f32, f32)> {
+        ElectricBassParamId::from_u32(id).map(ElectricBassParamId::range)
+    }
+    fn prepare(&mut self, sample_rate: f32) {
+        self.prepare(sample_rate);
+    }
+    fn reset(&mut self) {
+        self.reset();
+    }
+    fn handle_event(&mut self, event: PlayEvent) {
+        self.handle_event(event);
+    }
+    fn process_block(&mut self, left: &mut [f32], right: &mut [f32]) {
+        self.process_block(left, right);
+    }
+    fn is_sounding(&self) -> bool {
+        self.is_sounding()
+    }
+    fn fretboard(&self) -> Fretboard {
+        Fretboard::new(&self.tuning[..self.string_count()], |_| FRETS)
+    }
+    fn string_of(&self, event_id: u64) -> Option<usize> {
+        self.players.iter().position(|p| p.event_id() == event_id && p.string.is_awake())
+    }
+    fn free_pick_position(&mut self) {
+        self.pick_position = None;
     }
 }
 
