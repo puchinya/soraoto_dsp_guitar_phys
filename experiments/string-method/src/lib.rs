@@ -1,5 +1,6 @@
 //! Prototypes that compare ways to compute a string which hits its frets. Values are in SI units.
 //! Kept as the record of a decision; the product does not use this code.
+pub mod electric;
 pub mod modal;
 pub mod waveguide;
 
@@ -75,7 +76,7 @@ pub type Product = plucked_string_core::fretted_string::FrettedString<2048>;
 pub fn play_product(p: &mut Product, s: &StringSpec, force: &[f32], out: &mut [f32]) {
     use plucked_string_core::fretted_string::Push;
     for (f, o) in force.iter().zip(out) {
-        *o = p.tick(&Push { force: [*f, 0.4 * *f], distance_m: (PLUCK_AT * s.length) as f32, bridge_speed: [0.0; 2] })[0];
+        *o = p.tick(&Push { force: [*f, 0.4 * *f], distance_m: (PLUCK_AT * s.length) as f32, ..Push::default() })[0];
         core::hint::black_box(p.speed_at(0.0864));
     }
 }

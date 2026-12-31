@@ -10,7 +10,8 @@ use core::slice;
 use acoustic_guitar_core::generated_profiles::{profile_by_id, PROFILE_STEEL_DREADNOUGHT};
 use plucked_string_core::math::{exp_f32, ln_f32};
 use plucked_string_core::string_wg::{Articulation, PickDirection};
-use acoustic_guitar_core::{GuitarEngine, GuitarEvent, GuitarParamId};
+use acoustic_guitar_core::{GuitarEngine, GuitarParamId};
+use plucked_string_core::event::PlayEvent;
 use soraoto_plugin_abi::abi::{
     LifecycleState, SoraotoAudioBusBufferV1, SoraotoParameterPointV1, SoraotoProcessBlockV1,
     SoraotoRealtimeEventV1, SORAOTO_ABI_VERSION, SORAOTO_CONTROL_CONFIGURE,
@@ -522,7 +523,7 @@ fn dispatch_events_at(
                         look += 1;
                     }
 
-                    rt.ensure_engine().handle_event(GuitarEvent::NoteOn {
+                    rt.ensure_engine().handle_event(PlayEvent::NoteOn {
                         event_id: ev.event_id,
                         pitch_semitones: note.pitch_semitones as f32,
                         velocity: note.velocity,
@@ -535,7 +536,7 @@ fn dispatch_events_at(
                 }
                 SORAOTO_EVENT_NOTE_OFF => {
                     let note = ev.read_note_payload();
-                    rt.ensure_engine().handle_event(GuitarEvent::NoteOff {
+                    rt.ensure_engine().handle_event(PlayEvent::NoteOff {
                         event_id: ev.event_id,
                         release_velocity: note.velocity,
                     });
@@ -544,23 +545,23 @@ fn dispatch_events_at(
                     let expr = ev.read_note_expression();
                     let v = expr.value as f32;
                     let gev = match expr.expression_id {
-                        SORAOTO_EXPR_PITCH => Some(GuitarEvent::PitchBend {
+                        SORAOTO_EXPR_PITCH => Some(PlayEvent::PitchBend {
                             event_id: ev.event_id,
                             semitones: v,
                         }),
-                        SORAOTO_EXPR_PRESSURE => Some(GuitarEvent::Pressure {
+                        SORAOTO_EXPR_PRESSURE => Some(PlayEvent::Pressure {
                             event_id: ev.event_id,
                             value: v,
                         }),
-                        SORAOTO_EXPR_TIMBRE => Some(GuitarEvent::Timbre {
+                        SORAOTO_EXPR_TIMBRE => Some(PlayEvent::Timbre {
                             event_id: ev.event_id,
                             value: v,
                         }),
-                        SORAOTO_EXPR_BRIGHTNESS => Some(GuitarEvent::Brightness {
+                        SORAOTO_EXPR_BRIGHTNESS => Some(PlayEvent::Brightness {
                             event_id: ev.event_id,
                             value: v,
                         }),
-                        SORAOTO_EXPR_VIBRATO => Some(GuitarEvent::Vibrato {
+                        SORAOTO_EXPR_VIBRATO => Some(PlayEvent::Vibrato {
                             event_id: ev.event_id,
                             depth_norm: v,
                         }),
@@ -574,10 +575,10 @@ fn dispatch_events_at(
                     let cc = ev.read_controller();
                     let v = cc.value as f32;
                     let gev = match cc.controller_id {
-                        CC_PALM_MUTE => Some(GuitarEvent::ControllerPalmMute(v)),
-                        CC_LET_RING => Some(GuitarEvent::ControllerLetRing(v)),
-                        CC_DAMPER => Some(GuitarEvent::ControllerDamper(v)),
-                        CC_PICK_POSITION => Some(GuitarEvent::ControllerPickPosition(v)),
+                        CC_PALM_MUTE => Some(PlayEvent::ControllerPalmMute(v)),
+                        CC_LET_RING => Some(PlayEvent::ControllerLetRing(v)),
+                        CC_DAMPER => Some(PlayEvent::ControllerDamper(v)),
+                        CC_PICK_POSITION => Some(PlayEvent::ControllerPickPosition(v)),
                         _ => None,
                     };
                     if let Some(g) = gev {

@@ -19,7 +19,7 @@ use plucked_string_core::math::{simd::sin_f32x4, TWO_PI};
 use core::arch::wasm32::{f32x4, f32x4_extract_lane, f32x4_mul, f32x4_splat};
 use plucked_string_core::profile::{BodyWood, StringMaterial};
 use profile::{GuitarProfile, STRING_COUNT};
-use plucked_string_core::string_wg::{Articulation, GlobalStringParams, PhysicalString, PickDirection, PluckParams};
+use plucked_string_core::string_wg::{GlobalStringParams, PhysicalString, PluckParams};
 use plucked_string_core::strum::StrumParams;
 
 /// Standard open-string MIDI pitches ordered from String 1 (high) to String 6 (low).
@@ -143,51 +143,7 @@ impl GuitarParamId {
     }
 }
 
-/// ABI-independent physical guitar events.
-/// Designed so both `guitar-phys-wasm` and a future Rust `SuperSynth` can drive `GuitarEngine`.
-#[derive(Copy, Clone, Debug)]
-pub enum GuitarEvent {
-    NoteOn {
-        event_id: u64,
-        pitch_semitones: f32,
-        velocity: f32,
-        articulation: Articulation,
-        /// Optional explicit physical string (1..=6). `None` delegates to deterministic allocator.
-        string: Option<u8>,
-        /// Optional explicit relative fret (0..=24). `None` is derived from pitch and open string.
-        fret: Option<i32>,
-        pick_direction: PickDirection,
-        harmonic_node: i32,
-    },
-    NoteOff {
-        event_id: u64,
-        release_velocity: f32,
-    },
-    PitchBend {
-        event_id: u64,
-        semitones: f32,
-    },
-    Pressure {
-        event_id: u64,
-        value: f32,
-    },
-    Timbre {
-        event_id: u64,
-        value: f32,
-    },
-    Brightness {
-        event_id: u64,
-        value: f32,
-    },
-    Vibrato {
-        event_id: u64,
-        depth_norm: f32,
-    },
-    ControllerPalmMute(f32),
-    ControllerLetRing(f32),
-    ControllerDamper(f32),
-    ControllerPickPosition(f32),
-}
+use plucked_string_core::event::PlayEvent;
 
 #[derive(Copy, Clone, Debug)]
 struct EngineParameters {
@@ -566,9 +522,9 @@ impl GuitarEngine {
         None
     }
 
-    pub fn handle_event(&mut self, event: GuitarEvent) {
+    pub fn handle_event(&mut self, event: PlayEvent) {
         match event {
-            GuitarEvent::NoteOn {
+            PlayEvent::NoteOn {
                 event_id,
                 pitch_semitones,
                 velocity,
@@ -643,7 +599,7 @@ impl GuitarEngine {
                     &mut self.rng,
                 );
             }
-            GuitarEvent::NoteOff {
+            PlayEvent::NoteOff {
                 event_id,
                 release_velocity,
             } => {
@@ -651,7 +607,7 @@ impl GuitarEngine {
                     self.strings[idx].release(release_velocity, self.cc_let_ring, &self.profile.strings[idx]);
                 }
             }
-            GuitarEvent::PitchBend {
+            PlayEvent::PitchBend {
                 event_id,
                 semitones,
             } => {
@@ -659,21 +615,21 @@ impl GuitarEngine {
                     self.strings[idx].set_bend(semitones);
                 }
             }
-            GuitarEvent::Pressure { event_id, value } => {
+            PlayEvent::Pressure { event_id, value } => {
                 if let Some(idx) = self.find_string_by_event(event_id) {
                     self.strings[idx].set_pressure(value);
                 }
             }
-            GuitarEvent::Timbre { event_id: _, value } => {
+            PlayEvent::Timbre { event_id: _, value } => {
                 // Map timbre 0..1 into pick position 0.05..0.50 for subsequent plucks
                 self.cc_pick_pos_override = Some(0.05 + clamp(value, 0.0, 1.0) * 0.45);
             }
-            GuitarEvent::Brightness { event_id, value } => {
+            PlayEvent::Brightness { event_id, value } => {
                 if let Some(idx) = self.find_string_by_event(event_id) {
                     self.strings[idx].set_brightness(value);
                 }
             }
-            GuitarEvent::Vibrato {
+            PlayEvent::Vibrato {
                 event_id,
                 depth_norm,
             } => {
@@ -681,13 +637,13 @@ impl GuitarEngine {
                     self.strings[idx].set_vibrato(depth_norm);
                 }
             }
-            GuitarEvent::ControllerPalmMute(v) => {
+            PlayEvent::ControllerPalmMute(v) => {
                 self.cc_palm_mute = clamp(v, 0.0, 1.0);
             }
-            GuitarEvent::ControllerLetRing(v) => {
+            PlayEvent::ControllerLetRing(v) => {
                 self.cc_let_ring = clamp(v, 0.0, 1.0);
             }
-            GuitarEvent::ControllerDamper(v) => {
+            PlayEvent::ControllerDamper(v) => {
                 let c = clamp(v, 0.0, 1.0);
                 if c >= 0.5 && self.cc_damper_prev < 0.5 {
                     for s in &mut self.strings {
@@ -696,7 +652,7 @@ impl GuitarEngine {
                 }
                 self.cc_damper_prev = c;
             }
-            GuitarEvent::ControllerPickPosition(v) => {
+            PlayEvent::ControllerPickPosition(v) => {
                 self.cc_pick_pos_override = Some(0.05 + clamp(v, 0.0, 1.0) * 0.45);
             }
         }
@@ -842,6 +798,7 @@ impl GuitarEngine {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use plucked_string_core::string_wg::{Articulation, PickDirection};
     use plucked_string_core::math;
     use crate::generated_profiles::{
         PROFILE_NYLON_CLASSICAL, PROFILE_STEEL_BRIGHT_PICK, PROFILE_STEEL_FINGERSTYLE,
@@ -865,7 +822,7 @@ mod tests {
     ) -> (Vec<f32>, Vec<f32>) {
         let mut eng = new_boxed_engine(profile);
         eng.prepare(48_000.0, 128);
-        eng.handle_event(GuitarEvent::NoteOn {
+        eng.handle_event(PlayEvent::NoteOn {
             event_id: 1,
             pitch_semitones: pitch,
             velocity: vel,
@@ -930,7 +887,7 @@ mod tests {
             eng.set_plain_parameter(GuitarParamId::TuningDrift, 0.0);
             eng.set_plain_parameter(GuitarParamId::PitchGlide, 0.0);
             eng.set_plain_parameter(GuitarParamId::BodyMix, 0.0); // Measure pure string pitch
-            eng.handle_event(GuitarEvent::NoteOn {
+            eng.handle_event(PlayEvent::NoteOn {
                 event_id: 1,
                 pitch_semitones: midi,
                 velocity: 0.7,
@@ -998,7 +955,7 @@ mod tests {
     fn test_damper_silences_quickly() {
         let mut eng = new_boxed_engine(&PROFILE_STEEL_DREADNOUGHT);
         eng.prepare(48_000.0, 128);
-        eng.handle_event(GuitarEvent::NoteOn {
+        eng.handle_event(PlayEvent::NoteOn {
             event_id: 1,
             pitch_semitones: 45.0,
             velocity: 0.9,
@@ -1011,7 +968,7 @@ mod tests {
         let mut l = vec![0.0f32; 4800];
         let mut r = vec![0.0f32; 4800];
         eng.process_block(&mut l, &mut r);
-        eng.handle_event(GuitarEvent::ControllerDamper(1.0));
+        eng.handle_event(PlayEvent::ControllerDamper(1.0));
         // Allow 85.3 ms acoustic body IR + subtle close studio room decay (~260 ms total)
         let mut tail_l = vec![0.0f32; 12_480];
         let mut tail_r = vec![0.0f32; 12_480];
@@ -1040,7 +997,7 @@ mod tests {
             let mut eng = new_boxed_engine(&PROFILE_STEEL_DREADNOUGHT);
             eng.prepare(48_000.0, 128);
             eng.reset(42);
-            eng.handle_event(GuitarEvent::NoteOn {
+            eng.handle_event(PlayEvent::NoteOn {
                 event_id: 1,
                 pitch_semitones: 52.0,
                 velocity: 0.82,
@@ -1087,7 +1044,7 @@ mod tests {
                 eng.process_block(&mut l[pos..target], &mut r[pos..target]);
                 pos = target;
             }
-            eng.handle_event(GuitarEvent::NoteOn {
+            eng.handle_event(PlayEvent::NoteOn {
                 event_id: (idx + 1) as u64,
                 pitch_semitones: open[(s - 1) as usize] + f as f32,
                 velocity: 1.0,
@@ -1122,7 +1079,7 @@ mod tests {
         let mut r = vec![0.0f32; 14_400];
 
         // Pluck strings 5 & 4 (leaving strings 6, 3, 2, 1 inactive -> tests sympathetic zero-chatter)
-        eng.handle_event(GuitarEvent::NoteOn {
+        eng.handle_event(PlayEvent::NoteOn {
             event_id: 1,
             pitch_semitones: 45.0,
             velocity: 0.85,
@@ -1132,7 +1089,7 @@ mod tests {
             pick_direction: PickDirection::Down,
             harmonic_node: 0,
         });
-        eng.handle_event(GuitarEvent::NoteOn {
+        eng.handle_event(PlayEvent::NoteOn {
             event_id: 2,
             pitch_semitones: 52.0,
             velocity: 0.82,
@@ -1145,7 +1102,7 @@ mod tests {
         eng.process_block(&mut l[0..4800], &mut r[0..4800]);
 
         // Same-fret re-pluck on string 5 + NoteOff on string 4 (tests both step-click & delay_y jump fixes)
-        eng.handle_event(GuitarEvent::NoteOn {
+        eng.handle_event(PlayEvent::NoteOn {
             event_id: 3,
             pitch_semitones: 45.0,
             velocity: 0.85,
@@ -1155,14 +1112,14 @@ mod tests {
             pick_direction: PickDirection::Down,
             harmonic_node: 0,
         });
-        eng.handle_event(GuitarEvent::NoteOff {
+        eng.handle_event(PlayEvent::NoteOff {
             event_id: 2,
             release_velocity: 0.5,
         });
         eng.process_block(&mut l[4800..9600], &mut r[4800..9600]);
 
         // Fret change on string 5 (A2 -> C3)
-        eng.handle_event(GuitarEvent::NoteOn {
+        eng.handle_event(PlayEvent::NoteOn {
             event_id: 4,
             pitch_semitones: 48.0,
             velocity: 0.85,
@@ -1201,7 +1158,7 @@ mod tests {
         let mut r = vec![0.0f32; 24_000];
 
         // Trigger A4 on string 1 (fret 5) and toggle vibrato ON at 130 ms and OFF at 350 ms
-        eng.handle_event(GuitarEvent::NoteOn {
+        eng.handle_event(PlayEvent::NoteOn {
             event_id: 1,
             pitch_semitones: 69.0,
             velocity: 0.78,
@@ -1213,13 +1170,13 @@ mod tests {
         });
         eng.process_block(&mut l[0..6240], &mut r[0..6240]);
 
-        eng.handle_event(GuitarEvent::Vibrato {
+        eng.handle_event(PlayEvent::Vibrato {
             event_id: 1,
             depth_norm: 0.45,
         });
         eng.process_block(&mut l[6240..16_800], &mut r[6240..16_800]);
 
-        eng.handle_event(GuitarEvent::Vibrato {
+        eng.handle_event(PlayEvent::Vibrato {
             event_id: 1,
             depth_norm: 0.0,
         });
@@ -1263,7 +1220,7 @@ mod tests {
         let mut r = vec![0.0f32; 48_000];
 
         // Pluck E5 (MIDI 76) on string 1 fret 12 for 220 ms, then Pull-off to D5 (MIDI 74, fret 10) for 220 ms, then NoteOff
-        eng.handle_event(GuitarEvent::NoteOn {
+        eng.handle_event(PlayEvent::NoteOn {
             event_id: 1,
             pitch_semitones: 76.0,
             velocity: 0.78,
@@ -1275,7 +1232,7 @@ mod tests {
         });
         eng.process_block(&mut l[0..10_560], &mut r[0..10_560]);
 
-        eng.handle_event(GuitarEvent::NoteOn {
+        eng.handle_event(PlayEvent::NoteOn {
             event_id: 2,
             pitch_semitones: 74.0,
             velocity: 0.75,
@@ -1287,7 +1244,7 @@ mod tests {
         });
         eng.process_block(&mut l[10_560..21_120], &mut r[10_560..21_120]);
 
-        eng.handle_event(GuitarEvent::NoteOff {
+        eng.handle_event(PlayEvent::NoteOff {
             event_id: 2,
             release_velocity: 0.4,
         });
@@ -1343,7 +1300,7 @@ mod tests {
         eng.set_plain_parameter(GuitarParamId::VibratoDepth, 15.0);
 
         // Pluck E5 (MIDI 76, string 1 fret 12) and hold for 520 ms with vibrato starting at 130 ms
-        eng.handle_event(GuitarEvent::NoteOn {
+        eng.handle_event(PlayEvent::NoteOn {
             event_id: 10,
             pitch_semitones: 76.0,
             velocity: 0.88,
@@ -1357,12 +1314,12 @@ mod tests {
         let mut l = vec![0.0f32; total];
         let mut r = vec![0.0f32; total];
         eng.process_block(&mut l[0..6240], &mut r[0..6240]);
-        eng.handle_event(GuitarEvent::Vibrato {
+        eng.handle_event(PlayEvent::Vibrato {
             event_id: 10,
             depth_norm: 0.42,
         });
         eng.process_block(&mut l[6240..19_200], &mut r[6240..19_200]);
-        eng.handle_event(GuitarEvent::Vibrato {
+        eng.handle_event(PlayEvent::Vibrato {
             event_id: 10,
             depth_norm: 0.0,
         });
@@ -1411,7 +1368,7 @@ mod tests {
             eng.prepare(48_000.0, 128);
             eng.reset(55);
             eng.set_plain_parameter(GuitarParamId::FretBuzz, buzz);
-            eng.handle_event(GuitarEvent::NoteOn {
+            eng.handle_event(PlayEvent::NoteOn {
                 event_id: 1,
                 pitch_semitones: 40.0,
                 velocity: 1.0,
@@ -1438,7 +1395,7 @@ mod tests {
             eng.reset(56);
             eng.set_plain_parameter(GuitarParamId::FingerMix, 0.92);
             eng.set_plain_parameter(GuitarParamId::FretBuzz, buzz);
-            eng.handle_event(GuitarEvent::NoteOn {
+            eng.handle_event(PlayEvent::NoteOn {
                 event_id: 1,
                 pitch_semitones: 41.0, // F2
                 velocity: 0.80,
@@ -1465,7 +1422,7 @@ mod tests {
             eng.reset(11);
             eng.set_plain_parameter(GuitarParamId::StereoWidth, 0.85);
             eng.set_plain_parameter(GuitarParamId::BodyMix, 0.0); // Isolate direct saddle spatial bias cleanly
-            eng.handle_event(GuitarEvent::NoteOn {
+            eng.handle_event(PlayEvent::NoteOn {
                 event_id: 1,
                 pitch_semitones: pitch,
                 velocity: 0.8,
@@ -1498,7 +1455,7 @@ mod tests {
         for &node in &[12i32, 7, 5, 4, 9, 3] {
             let mut eng = new_boxed_engine(&PROFILE_STEEL_DREADNOUGHT);
             eng.prepare(48_000.0, 128);
-            eng.handle_event(GuitarEvent::NoteOn {
+            eng.handle_event(PlayEvent::NoteOn {
                 event_id: 1,
                 pitch_semitones: 50.0,
                 velocity: 0.8,
@@ -1522,7 +1479,7 @@ mod tests {
             eng.reset(88);
             eng.set_plain_parameter(GuitarParamId::RoomMix, 0.0);
             eng.set_plain_parameter(GuitarParamId::BodyMix, 0.0);
-            eng.handle_event(GuitarEvent::NoteOn {
+            eng.handle_event(PlayEvent::NoteOn {
                 event_id: 1,
                 pitch_semitones: 48.0,
                 velocity: 0.85,
@@ -1535,7 +1492,7 @@ mod tests {
             let mut l = vec![0.0f32; 4800];
             let mut r = vec![0.0f32; 4800];
             eng.process_block(&mut l, &mut r);
-            eng.handle_event(GuitarEvent::NoteOff {
+            eng.handle_event(PlayEvent::NoteOff {
                 event_id: 1,
                 release_velocity: rvel,
             });
@@ -1563,7 +1520,7 @@ mod tests {
             eng.reset(19);
             eng.set_plain_parameter(GuitarParamId::RoomMix, room_mix);
             eng.set_plain_parameter(GuitarParamId::RoomSize, room_size);
-            eng.handle_event(GuitarEvent::NoteOn {
+            eng.handle_event(PlayEvent::NoteOn {
                 event_id: 1,
                 pitch_semitones: 55.0,
                 velocity: 0.9,
@@ -1576,7 +1533,7 @@ mod tests {
             let mut l = vec![0.0f32; 4800];
             let mut r = vec![0.0f32; 4800];
             eng.process_block(&mut l, &mut r);
-            eng.handle_event(GuitarEvent::ControllerDamper(1.0));
+            eng.handle_event(PlayEvent::ControllerDamper(1.0));
             let mut tail_l = vec![0.0f32; 19_200];
             let mut tail_r = vec![0.0f32; 19_200];
             eng.process_block(&mut tail_l, &mut tail_r);
@@ -1592,7 +1549,7 @@ mod tests {
             eng.prepare(48_000.0, 128);
             eng.reset(31);
             eng.set_plain_parameter(GuitarParamId::FingerMix, finger);
-            eng.handle_event(GuitarEvent::NoteOn {
+            eng.handle_event(PlayEvent::NoteOn {
                 event_id: 1,
                 pitch_semitones: 64.0,
                 velocity: 0.82,
@@ -1628,7 +1585,7 @@ mod tests {
             eng.set_plain_parameter(GuitarParamId::TuningDrift, 0.0);
             eng.set_plain_parameter(GuitarParamId::PitchGlide, 0.0);
             eng.set_plain_parameter(GuitarParamId::BodySize, 0.42); // exercises windowed-sinc IR resampling
-            eng.handle_event(GuitarEvent::NoteOn {
+            eng.handle_event(PlayEvent::NoteOn {
                 event_id: 1,
                 pitch_semitones: 57.0, // A3 = 220 Hz
                 velocity: 0.82,
@@ -1655,7 +1612,7 @@ mod tests {
         eng.prepare(48_000.0, 128);
         eng.set_plain_parameter(GuitarParamId::StringMode, 1.0); // poly_fallback
         // Two notes in E2..G2 range (strict_6string only allows string 6, so second would steal string 6!)
-        eng.handle_event(GuitarEvent::NoteOn {
+        eng.handle_event(PlayEvent::NoteOn {
             event_id: 1,
             pitch_semitones: 40.0, // E2
             velocity: 0.8,
@@ -1665,7 +1622,7 @@ mod tests {
             pick_direction: PickDirection::Down,
             harmonic_node: 0,
         });
-        eng.handle_event(GuitarEvent::NoteOn {
+        eng.handle_event(PlayEvent::NoteOn {
             event_id: 2,
             pitch_semitones: 43.0, // G2
             velocity: 0.8,
@@ -1725,7 +1682,7 @@ mod tests {
             // 1. Hard accented 6-string strum
             for (k, &(s, f)) in g_chord.iter().enumerate() {
                 advance(&mut eng, k * 220, &mut l, &mut r);
-                eng.handle_event(GuitarEvent::NoteOn {
+                eng.handle_event(PlayEvent::NoteOn {
                     event_id: next_id,
                     pitch_semitones: open[(s - 1) as usize] + f as f32,
                     velocity: 0.95,
@@ -1740,7 +1697,7 @@ mod tests {
             // 2. Same-fret re-strum at 0.28s (exercises repluck damping & contact brush)
             for (k, &(s, f)) in g_chord.iter().enumerate() {
                 advance(&mut eng, 13_440 + k * 200, &mut l, &mut r);
-                eng.handle_event(GuitarEvent::NoteOn {
+                eng.handle_event(PlayEvent::NoteOn {
                     event_id: next_id,
                     pitch_semitones: open[(s - 1) as usize] + f as f32,
                     velocity: 0.88,
@@ -1755,7 +1712,7 @@ mod tests {
             // 3. Brush strum at 0.56s
             for (k, &(s, f)) in g_chord.iter().enumerate() {
                 advance(&mut eng, 26_880 + k * 140, &mut l, &mut r);
-                eng.handle_event(GuitarEvent::NoteOn {
+                eng.handle_event(PlayEvent::NoteOn {
                     event_id: next_id,
                     pitch_semitones: open[(s - 1) as usize] + f as f32,
                     velocity: 0.80,
@@ -1769,7 +1726,7 @@ mod tests {
             }
             // 4. Fret-stepped Slide on wound string 4 (fret 2 -> 7)
             advance(&mut eng, 39_360, &mut l, &mut r);
-            eng.handle_event(GuitarEvent::NoteOn {
+            eng.handle_event(PlayEvent::NoteOn {
                 event_id: next_id,
                 pitch_semitones: 52.0,
                 velocity: 0.85,
@@ -1781,7 +1738,7 @@ mod tests {
             });
             next_id += 1;
             advance(&mut eng, 46_080, &mut l, &mut r);
-            eng.handle_event(GuitarEvent::NoteOn {
+            eng.handle_event(PlayEvent::NoteOn {
                 event_id: next_id,
                 pitch_semitones: 57.0,
                 velocity: 0.82,
@@ -1794,7 +1751,7 @@ mod tests {
             next_id += 1;
             // 5. Natural Harmonic 12F on string 3
             advance(&mut eng, 57_600, &mut l, &mut r);
-            eng.handle_event(GuitarEvent::NoteOn {
+            eng.handle_event(PlayEvent::NoteOn {
                 event_id: next_id,
                 pitch_semitones: 55.0,
                 velocity: 0.82,
@@ -1806,7 +1763,7 @@ mod tests {
             });
             // 6. Damper at 1.45s and inspect decay tail
             advance(&mut eng, 69_600, &mut l, &mut r);
-            eng.handle_event(GuitarEvent::ControllerDamper(1.0));
+            eng.handle_event(PlayEvent::ControllerDamper(1.0));
             advance(&mut eng, total, &mut l, &mut r);
 
             let mut peak = 0.0f32;
@@ -1903,7 +1860,7 @@ mod tests {
                 eng.process_block(&mut l[pos..target], &mut r[pos..target]);
                 pos = target;
             }
-            eng.handle_event(GuitarEvent::NoteOn {
+            eng.handle_event(PlayEvent::NoteOn {
                 event_id: (k + 1) as u64,
                 pitch_semitones: midi,
                 velocity: 0.90,
@@ -1956,7 +1913,7 @@ mod tests {
             let ntot = 48_000usize;
             let mut nl = vec![0.0f32; ntot];
             let mut nr = vec![0.0f32; ntot];
-            neng.handle_event(GuitarEvent::NoteOn {
+            neng.handle_event(PlayEvent::NoteOn {
                 event_id: 1,
                 pitch_semitones: 40.0,
                 velocity: 0.80,
@@ -1966,7 +1923,7 @@ mod tests {
                 pick_direction: PickDirection::Thumb,
                 harmonic_node: 0,
             });
-            neng.handle_event(GuitarEvent::NoteOn {
+            neng.handle_event(PlayEvent::NoteOn {
                 event_id: 2,
                 pitch_semitones: 69.0,
                 velocity: 0.82,
@@ -1977,7 +1934,7 @@ mod tests {
                 harmonic_node: 0,
             });
             neng.process_block(&mut nl[..14_400], &mut nr[..14_400]);
-            neng.handle_event(GuitarEvent::NoteOn {
+            neng.handle_event(PlayEvent::NoteOn {
                 event_id: 3,
                 pitch_semitones: 67.0,
                 velocity: 0.80,
@@ -1989,7 +1946,7 @@ mod tests {
             });
             let damp_at = 28_800 + phase_off;
             neng.process_block(&mut nl[14_400..damp_at], &mut nr[14_400..damp_at]);
-            neng.handle_event(GuitarEvent::ControllerDamper(1.0));
+            neng.handle_event(PlayEvent::ControllerDamper(1.0));
             neng.process_block(&mut nl[damp_at..ntot], &mut nr[damp_at..ntot]);
 
             let mut damper_d3 = 0.0f32;
@@ -2034,7 +1991,7 @@ mod tests {
         eng.set_plain_parameter(GuitarParamId::RoomMix, 0.0);
         let mut takes = Vec::new();
         for k in 0..3 {
-            eng.handle_event(GuitarEvent::NoteOn {
+            eng.handle_event(PlayEvent::NoteOn {
                 event_id: (k + 1) as u64,
                 pitch_semitones: 64.0,
                 velocity: 0.78,
@@ -2048,7 +2005,7 @@ mod tests {
             let mut r = vec![0.0f32; 4800];
             eng.process_block(&mut l, &mut r);
             takes.push(l);
-            eng.handle_event(GuitarEvent::ControllerDamper(1.0));
+            eng.handle_event(PlayEvent::ControllerDamper(1.0));
             let mut dl = vec![0.0f32; 4800];
             let mut dr = vec![0.0f32; 4800];
             eng.process_block(&mut dl, &mut dr);
@@ -2073,7 +2030,7 @@ mod tests {
             e.prepare(48_000.0, 128);
             e.reset(808);
             e.set_plain_parameter(GuitarParamId::RoomMix, room_mix);
-            e.handle_event(GuitarEvent::NoteOn {
+            e.handle_event(PlayEvent::NoteOn {
                 event_id: 1,
                 pitch_semitones: 45.0,
                 velocity: 0.82,
@@ -2109,7 +2066,7 @@ mod tests {
             ne.set_plain_parameter(GuitarParamId::FingerMix, 0.92);
             ne.set_plain_parameter(GuitarParamId::FretBuzz, buzz);
             ne.set_plain_parameter(GuitarParamId::RoomMix, 0.52);
-            ne.handle_event(GuitarEvent::NoteOn {
+            ne.handle_event(PlayEvent::NoteOn {
                 event_id: 1,
                 pitch_semitones: 40.0,
                 velocity: 0.85,
@@ -2174,7 +2131,7 @@ mod tests {
                 let at = 480 + k * 210; // fast 22 ms 6-string rake
                 eng.process_block(&mut l[pos..at], &mut r[pos..at]);
                 pos = at;
-                eng.handle_event(GuitarEvent::NoteOn {
+                eng.handle_event(PlayEvent::NoteOn {
                     event_id: (k + 1) as u64,
                     pitch_semitones: p,
                     velocity: 0.92,
@@ -2234,7 +2191,7 @@ mod tests {
             eng.prepare(48_000.0, 128);
             eng.reset(777);
             eng.set_plain_parameter(GuitarParamId::FingerMix, fmix);
-            eng.handle_event(GuitarEvent::NoteOn {
+            eng.handle_event(PlayEvent::NoteOn {
                 event_id: 1,
                 pitch_semitones: 55.0,
                 velocity: vel,
@@ -2268,7 +2225,7 @@ mod tests {
             let mut eng = new_boxed_engine(&PROFILE_STEEL_DREADNOUGHT);
             eng.prepare(sr, 128);
             eng.reset(888);
-            eng.handle_event(GuitarEvent::NoteOn {
+            eng.handle_event(PlayEvent::NoteOn {
                 event_id: 1,
                 pitch_semitones: 40.0,
                 velocity: 0.95,
@@ -2298,7 +2255,7 @@ mod tests {
             let mut eng = new_boxed_engine(&PROFILE_STEEL_DREADNOUGHT);
             eng.prepare(48_000.0, 128);
             eng.reset(4242);
-            eng.handle_event(GuitarEvent::NoteOn {
+            eng.handle_event(PlayEvent::NoteOn {
                 event_id: 1,
                 pitch_semitones: 55.0,
                 velocity: 0.85,
@@ -2328,7 +2285,7 @@ mod tests {
             let mut eng = new_boxed_engine(&PROFILE_STEEL_DREADNOUGHT);
             eng.prepare(48_000.0, 128);
             eng.reset(5150);
-            eng.handle_event(GuitarEvent::NoteOn {
+            eng.handle_event(PlayEvent::NoteOn {
                 event_id: 10,
                 pitch_semitones: 50.0, // String 5 fret 5 (wound A string)
                 velocity: 0.88,
@@ -2341,7 +2298,7 @@ mod tests {
             let mut l1 = vec![0.0f32; 9600];
             let mut r1 = vec![0.0f32; 9600];
             eng.process_block(&mut l1, &mut r1);
-            eng.handle_event(GuitarEvent::NoteOff {
+            eng.handle_event(PlayEvent::NoteOff {
                 event_id: 10,
                 release_velocity: 0.72,
             });
@@ -2369,7 +2326,7 @@ mod tests {
                 eng.reset(6161);
                 eng.set_plain_parameter(GuitarParamId::MicBlend, mic_blend);
                 eng.set_plain_parameter(GuitarParamId::RoomMix, room_mix);
-                eng.handle_event(GuitarEvent::NoteOn {
+                eng.handle_event(PlayEvent::NoteOn {
                     event_id: 1,
                     pitch_semitones: 43.0, // G2 ~98 Hz near Helmholtz A0
                     velocity: 0.90,
@@ -2418,7 +2375,7 @@ mod tests {
                 .iter()
                 .enumerate()
             {
-                eng.handle_event(GuitarEvent::NoteOn {
+                eng.handle_event(PlayEvent::NoteOn {
                     event_id: (k + 1) as u64,
                     pitch_semitones: p,
                     velocity: 0.80,
@@ -2489,7 +2446,7 @@ mod tests {
                 .iter()
                 .enumerate()
             {
-                eng.handle_event(GuitarEvent::NoteOn {
+                eng.handle_event(PlayEvent::NoteOn {
                     event_id: (k + 1) as u64,
                     pitch_semitones: p,
                     velocity: 0.85,
@@ -2608,7 +2565,7 @@ mod tests {
             eng.set_plain_parameter(GuitarParamId::PitchGlide, 0.0);
             eng.set_plain_parameter(GuitarParamId::BodyMix, 0.0);
             eng.set_plain_parameter(GuitarParamId::RoomMix, 0.0);
-            eng.handle_event(GuitarEvent::NoteOn {
+            eng.handle_event(PlayEvent::NoteOn {
                 event_id: 1,
                 pitch_semitones: midi,
                 velocity: 0.72,
@@ -2640,7 +2597,7 @@ mod tests {
             eng.set_plain_parameter(GuitarParamId::PitchGlide, 0.90);
             eng.set_plain_parameter(GuitarParamId::BodyMix, 0.0);
             eng.set_plain_parameter(GuitarParamId::RoomMix, 0.0);
-            eng.handle_event(GuitarEvent::NoteOn {
+            eng.handle_event(PlayEvent::NoteOn {
                 event_id: 1,
                 pitch_semitones: 40.0, // E2 = 82.41 Hz
                 velocity: 0.96,
@@ -2677,7 +2634,7 @@ mod tests {
             eng.prepare(96_000.0, 128);
             eng.reset(1004);
             eng.set_plain_parameter(GuitarParamId::RoomMix, 0.0);
-            eng.handle_event(GuitarEvent::NoteOn {
+            eng.handle_event(PlayEvent::NoteOn {
                 event_id: 1,
                 pitch_semitones: 43.0, // G2 ~98 Hz (A0 cavity)
                 velocity: 0.90,
@@ -2708,7 +2665,7 @@ mod tests {
             eng.set_plain_parameter(GuitarParamId::BodyMix, 0.0);
             eng.set_plain_parameter(GuitarParamId::RoomMix, 0.0);
             eng.set_plain_parameter(GuitarParamId::SqueakLevel, 0.0);
-            eng.handle_event(GuitarEvent::NoteOn {
+            eng.handle_event(PlayEvent::NoteOn {
                 event_id: 1,
                 pitch_semitones: 50.0, // String 5 fret 5 (D3 = 146.8 Hz; open string 5 is A2 = 110.0 Hz)
                 velocity: 0.90,
@@ -2721,7 +2678,7 @@ mod tests {
             let mut l1 = vec![0.0f32; 4800];
             let mut r1 = vec![0.0f32; 4800];
             eng.process_block(&mut l1, &mut r1);
-            eng.handle_event(GuitarEvent::NoteOff {
+            eng.handle_event(PlayEvent::NoteOff {
                 event_id: 1,
                 release_velocity: 0.85,
             });
@@ -2751,7 +2708,7 @@ mod tests {
             eng.reset(1006);
             eng.set_plain_parameter(GuitarParamId::RoomMix, 0.80);
             eng.set_plain_parameter(GuitarParamId::RoomSize, 0.72);
-            eng.handle_event(GuitarEvent::NoteOn {
+            eng.handle_event(PlayEvent::NoteOn {
                 event_id: 1,
                 pitch_semitones: 64.0,
                 velocity: 0.85,
@@ -2783,7 +2740,7 @@ mod tests {
     }
 
     fn play_slide(eng: &mut GuitarEngine, seconds: usize) -> Vec<f32> {
-        let on = |event_id, pitch_semitones, articulation| GuitarEvent::NoteOn {
+        let on = |event_id, pitch_semitones, articulation| PlayEvent::NoteOn {
             event_id,
             pitch_semitones,
             velocity: 0.8,
@@ -2799,7 +2756,7 @@ mod tests {
             match block {
                 0 => eng.handle_event(on(1, 43.0, Articulation::Normal)),
                 100 => eng.handle_event(on(2, 50.0, Articulation::Slide)),
-                200 => eng.handle_event(GuitarEvent::NoteOff { event_id: 2, release_velocity: 0.5 }),
+                200 => eng.handle_event(PlayEvent::NoteOff { event_id: 2, release_velocity: 0.5 }),
                 _ => {}
             }
             eng.process_block(&mut l, &mut r);

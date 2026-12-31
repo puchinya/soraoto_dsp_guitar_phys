@@ -10,6 +10,7 @@
 | [docs/specs/audio-engine-spec.md](specs/audio-engine-spec.md) | **音源仕様書（Interface & Functional Spec）** | ABI 非機能仕様、4 モデル／10 ファクトリプリセット、チューニング・弦モード、Enum 定義（識別子一覧）＆全 37 パラメータ、15 アーティキュレーション、9 カテゴリ自動検証基準 |
 | [docs/specs/physical-model-spec.md](specs/physical-model-spec.md) | **物理モデル・数理仕様書（Physics & Math Spec）** | 全体／単一弦／ボディ畳み込みアーキテクチャ図（Mermaid）、デュアル偏波ウェーブガイド・3 帯域損失・分散 APF・双方向 A0/T(1,1)/B1 連成・実ケプストラム Body IR 合成・デュアルマイク・Jot 8ch FDN・出力ダイナミクス・ストローク物理の数理式 |
 | [docs/specs/v1-finish-line.md](specs/v1-finish-line.md) | **v1.0.0 完了仕様書（Finish Line & Evaluation Suite）** | 完全物理合成（Option A）の全 7 領域 20 項目完了マップ、スコープ外境界線、完了判定 4 ゲート、最終試聴評価用サンプル曲＆`.guitardsl` 一覧 |
+| [docs/specs/electric-guitar-spec.md](specs/electric-guitar-spec.md) | **エレキギター仕様書** | 弾き方、ピックアップ、回路、4機種、全22パラメータ、負荷、デモ |
 | [docs/design/dsp-architecture.md](design/dsp-architecture.md) | **実装・最適化設計書（Implementation Design）** | クレート責務分離、`#![no_std]` ゼロヒープ固定メモリ設計、WASM ABI 1.0 ライフサイクルと LIFO アリーナ、WASM `simd128` 最適化・キャッシュ戦略、メタデータ＆Body IR 生成パイプライン |
 | [docs/design/string-method.md](design/string-method.md) | **弦の計算方式の決定記録** | 新しい楽器の弦に使う方式の比較(負荷・基準との差・安定性)と選んだ理由 |
 

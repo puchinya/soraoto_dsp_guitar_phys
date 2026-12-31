@@ -4,6 +4,7 @@ members = [
     "crates/soraoto-plugin-abi",
     "crates/plucked-string-core",
     "crates/acoustic-guitar-core",
+    "crates/electric-guitar-core",
     "crates/guitar-phys-wasm",
     "crates/guitar-phys-cli",
 ]

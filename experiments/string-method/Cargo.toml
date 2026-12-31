@@ -11,6 +11,7 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+electric-guitar-core = { path = "../../crates/electric-guitar-core" }
 plucked-string-core = { path = "../../crates/plucked-string-core" }
 
 [profile.release]
