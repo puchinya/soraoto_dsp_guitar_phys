@@ -684,9 +684,18 @@ impl<const LEN: usize> FrettedString<LEN> {
         let middle = 0.5 * self.delay[0];
         if forced {
             let p = self.samples_from_bridge(push.distance_m);
-            let a = self.pos.wrapping_sub((middle - p + 0.5) as usize) & Self::MASK;
-            let b = self.pos.wrapping_sub((middle + p + 0.5) as usize) & Self::MASK;
+            let (near, far) = ((middle - p + 0.5) as usize, (middle + p + 0.5) as usize);
+            let a = self.pos.wrapping_sub(near) & Self::MASK;
+            let b = self.pos.wrapping_sub(far) & Self::MASK;
             let v = push.force.map(|f| f * self.half_admittance);
+            if self.contacts_on {
+                // A height is the sum of the slots between the two of its contact, and the contacts have counted those of the whole chunk.
+                let ahead = CHUNK - (self.clock as usize - 1) % CHUNK;
+                for c in &mut self.contacts[..self.contact_count] {
+                    let counted = |slot: usize| if slot + ahead > c.out as usize && slot + ahead <= c.back as usize { 1.0 } else { 0.0 };
+                    c.height += self.dt * v[0] * (counted(near) - counted(far));
+                }
+            }
             Self::add(&mut self.y, &mut self.y_guard, a, v[0]);
             Self::add(&mut self.y, &mut self.y_guard, b, -v[0]);
             Self::add(&mut self.x, &mut self.x_guard, a, v[1]);
@@ -874,6 +883,32 @@ mod tests {
         let t = n as f32 / s.sample_rate;
         let f = if t < 0.006 { newton * t / 0.006 } else { 0.0 };
         Push { force: [f, 0.4 * f], distance_m: 0.16 * s.speaking_m, ..Push::default() }
+    }
+
+    /// A pluck over the frets, as on a ukulele: the contacts know where the string is, and it only gets quieter after it is let go.
+    #[test]
+    fn a_pluck_over_the_frets_keeps_the_heights() {
+        for sr in [44_100.0f32, 48_000.0, 96_000.0] {
+            for part in 0..12 {
+                let mut s = string(spec(69.0), sr);
+                let distance_m = (0.26 + 0.02 * part as f32) * 0.35;
+                let mut loudest = [0.0f32; 10];
+                for n in 0..(0.5 * sr) as usize {
+                    let t = n as f32 / sr;
+                    let f = if t < 0.004 { 2.5 * t / 0.004 } else { 0.0 };
+                    s.tick(&Push { force: [f, 0.0], distance_m, ..Push::default() });
+                    if s.contacts_on && s.clock % 1024 == 0 {
+                        for c in &s.contacts[..s.contact_count] {
+                            let waves = s.height(c.out, c.back);
+                            assert!((waves - c.height).abs() < 3.0e-5, "{sr} {part} fret {}: {waves} {}", c.number, c.height);
+                        }
+                    }
+                    let l = &mut loudest[(t / 0.05) as usize];
+                    *l = l.max(s.level());
+                }
+                assert!(loudest.windows(2).skip(1).all(|w| w[1] < 1.05 * w[0]), "{sr} {part}: {loudest:?}");
+            }
+        }
     }
 
     /// Amplitude and phase of a frequency under a Hann window.

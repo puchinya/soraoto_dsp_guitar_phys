@@ -2,6 +2,7 @@ mod acoustic_bass;
 mod bass;
 mod electric;
 mod song_guitardsl;
+mod ukulele;
 mod upright_bass;
 
 use std::fs::{self, File};
@@ -1638,6 +1639,11 @@ fn main() {
 
     if args.iter().any(|a| a == "--upright-bass") {
         upright_bass::render_all(out_dir);
+        return;
+    }
+
+    if args.iter().any(|a| a == "--ukulele") {
+        ukulele::render_all(out_dir);
         return;
     }
 
