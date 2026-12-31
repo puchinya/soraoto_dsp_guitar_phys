@@ -20,6 +20,7 @@ flowchart TD
     PARTS --> BASS["crates/electric-bass-core\n(#![no_std], エレキベースの DSP エンジン)"]
     BASS --> CLI
     PARTS --> ABASS["crates/acoustic-bass-core\n(#![no_std], アコースティックベースの DSP エンジン)"]
+    PARTS --> UBASS["crates/upright-bass-core\n(#![no_std], ウッドベースの DSP エンジン)"]
     ABASS --> CLI
     CORE --> WASM
     CORE --> CLI["crates/guitar-phys-cli\n(48 kHz WAV & .guitardsl レンダラ)"]
@@ -29,11 +30,12 @@ flowchart TD
 | クレート / ディレクトリ | 環境 | 責務 |
 | --- | --- | --- |
 | `crates/soraoto-plugin-abi` | `#![no_std]` | ABI 1.0 `repr(C)` 構造体、決定論的 CBOR コーデック、LIFO 固定アリーナ（`FixedArena`） |
-| `crates/plucked-string-core` | `#![no_std]` | 撥弦楽器に共通の部品（`FrettedString`, `PhysicalString`, `BodyConvolver`, `BridgeCoupling`, `OutputLeveler`, `StringAllocator`, `strum`, `StringPlayer`, `PickupSet`, `PickupCircuit`, `BodyModes`, `SoundBox`, `SoundBoard`, `PlayEvent`, `math`, `simd`）と、弦・励振・ブリッジのプロファイルの型。楽器固有の値や IR は持たない |
+| `crates/plucked-string-core` | `#![no_std]` | 撥弦楽器に共通の部品（`FrettedString`, `PhysicalString`, `BodyConvolver`, `BridgeCoupling`, `OutputLeveler`, `Shelf`, `StringAllocator`, `strum`, `StringPlayer`, `PickupSet`, `PickupCircuit`, `BodyModes`, `SoundBox`, `SoundBoard`, `PlayEvent`, `math`, `simd`）と、弦・励振・ブリッジのプロファイルの型。楽器固有の値や IR は持たない |
 | `crates/acoustic-guitar-core` | `#![no_std]` | ABI 非依存の 6 弦アコースティックギター（`GuitarEngine`）。機種のプロファイルと Body IR を持ち、共通の部品を組み合わせる |
 | `crates/electric-guitar-core` | `#![no_std]` | ABI 非依存のエレキギター（`ElectricGuitarEngine`）。弦からジャックまでを計算する。仕様は [エレキギター仕様書](../specs/electric-guitar-spec.md) |
 | `crates/electric-bass-core` | `#![no_std]` | ABI 非依存のエレキベース（`ElectricBassEngine`）。弦からジャックまでを計算する。仕様は [エレキベース仕様書](../specs/electric-bass-spec.md) |
 | `crates/acoustic-bass-core` | `#![no_std]` | ABI 非依存のフレット付きアコースティックベース（`AcousticBassEngine`）。弦と胴を同時に解き、左右の音を出す。仕様は [アコースティックベース仕様書](../specs/acoustic-bass-spec.md) |
+| `crates/upright-bass-core` | `#![no_std]` | ABI 非依存のピチカートのウッドベース（`UprightBassEngine`）。弦、傾く駒、胴を同時に解き、左右の音を出す。仕様は [ウッドベース仕様書](../specs/upright-bass-spec.md) |
 | `crates/guitar-phys-wasm` | `#![no_std]` `cdylib` | ゼロインポート Core Wasm プラグイン。14 個の `soraoto_plugin_*` エクスポートと 1 MiB 固定アリーナを提供 |
 | `crates/guitar-phys-cli` | `std` | ネイティブ 48 kHz 16-bit（TPDF ディザ付き）ステレオ WAV レンダラ＆`.guitardsl` デュオ再生 |
 | `tools/` | Python 3 | メタデータ・CBOR・Rust プロファイル生成、8 本の 6144-tap Body IR 合成、WASM セクション埋込、9 カテゴリ WAV 監査 |

@@ -35,4 +35,12 @@ dependencies = [
  "electric-bass-core",
  "electric-guitar-core",
  "plucked-string-core",
+ "upright-bass-core",
+]
+
+[[package]]
+name = "upright-bass-core"
+version = "1.0.1"
+dependencies = [
+ "plucked-string-core",
 ]

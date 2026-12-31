@@ -20,7 +20,7 @@ fn play(mut t: Timeline, model: Model, params: &[(P, f32)], sec: f32) -> [Vec<f3
 }
 
 /// A stand-in for the room that follows in a real session: eight delays that feed each other, without the lows. No part of the instrument.
-fn room(x: &[Vec<f32>; 2]) -> [Vec<f32>; 2] {
+pub(crate) fn room(x: &[Vec<f32>; 2]) -> [Vec<f32>; 2] {
     const LENGTHS: [usize; 8] = [1031, 1327, 1523, 1801, 2053, 2311, 2647, 2939];
     let mut lines = LENGTHS.map(|n| vec![0.0f32; n]);
     let (mut damp, mut low) = ([0.0f32; 8], [0.0f32; 2]);

@@ -37,13 +37,13 @@ pub enum StringSet {
 const JUMBO: SoundBox = SoundBox {
     top_hz: 138.0, top_q: 16.0, top_kg: 0.19, top_m2: 0.062, volume_m3: 0.0245, hole_radius_m: 0.051, air_q: 18.0,
     plate_from_hz: 205.0, plate_step_hz: 30.0, plate_to_hz: 9500.0, plate_q: 38.0, plate_mobility: 0.0075,
-    plate_m2: 0.095, bright_hz: 3000.0, mics_m: [[0.45, 0.22], [0.40, 0.30]], seed: 0x0ba5_5001,
+    plate_m2: 0.095, bright_hz: 3000.0, bridge_hz: 0.0, bridge_q: 1.0, mics_m: [[0.45, 0.22], [0.40, 0.30]], seed: 0x0ba5_5001,
 };
 
 const SLIM: SoundBox = SoundBox {
     top_hz: 172.0, top_q: 12.0, top_kg: 0.19, top_m2: 0.050, volume_m3: 0.0145, hole_radius_m: 0.047, air_q: 16.0,
     plate_from_hz: 262.0, plate_step_hz: 37.0, plate_to_hz: 10_000.0, plate_q: 34.0, plate_mobility: 0.0070,
-    plate_m2: 0.080, bright_hz: 3400.0, mics_m: [[0.45, 0.22], [0.40, 0.30]], seed: 0x0ba5_5102,
+    plate_m2: 0.080, bright_hz: 3400.0, bridge_hz: 0.0, bridge_q: 1.0, mics_m: [[0.45, 0.22], [0.40, 0.30]], seed: 0x0ba5_5102,
 };
 
 pub fn sound_box(model: Model) -> &'static SoundBox {

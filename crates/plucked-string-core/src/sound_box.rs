@@ -42,6 +42,10 @@ pub struct SoundBox {
     /// Air that a plate mode moves below `bright_hz`. Above, neighbouring parts of the plate cancel each other more and more.
     pub plate_m2: f32,
     pub bright_hz: f32,
+    /// Lowest resonance of a tall bridge that stands on the top, 0 for a flat one. It lets the strings move the plate more around its
+    /// resonance and less and less above, as measured on violins, cellos and double basses.
+    pub bridge_hz: f32,
+    pub bridge_q: f32,
     /// Distances of the left and the right microphone from the top, and from the hole.
     pub mics_m: [[f32; 2]; 2],
     /// Two boxes with other seeds are two trees.
@@ -63,6 +67,7 @@ impl SoundBox {
             plate_mobility: self.plate_mobility / s2,
             plate_m2: self.plate_m2 * s2,
             bright_hz: self.bright_hz / size,
+            bridge_hz: self.bridge_hz / size,
             ..*self
         }
     }
@@ -90,6 +95,17 @@ impl SoundBox {
         })
     }
 
+    /// Force on the top for one newton of the strings, as a spring with the mass of the bridge on it passes it on.
+    fn through_bridge(&self, freq_hz: f32) -> f32 {
+        if self.bridge_hz <= 0.0 {
+            return 1.0;
+        }
+        let x = freq_hz / self.bridge_hz;
+        let (rest, loss) = (1.0 - x * x, x / self.bridge_q);
+        // Other ways through the wood remain at high frequencies.
+        (1.0 / sqrt_f32(rest * rest + loss * loss)).max(0.05)
+    }
+
     /// Fills `out` with the modes, those of the plate as many as there is room for.
     pub fn modes(&self, out: &mut [BoxMode]) {
         let mut rng = Rng::new(self.seed);
@@ -109,16 +125,18 @@ impl SoundBox {
             let mean_kg = 0.5 * PI / (TWO_PI * step * self.plate_mobility);
             // The bridge stands near a node of some modes and far from it for others.
             let place = 1.0 + 0.6 * rng.next_bipolar();
+            // What reaches the plate works on it with the square of the force, and comes out as sound with the force itself.
+            let bridge = self.through_bridge(freq_hz);
             let sign = if rng.next_bipolar() < 0.0 { -1.0 } else { 1.0 };
             let fall = (self.bright_hz / freq_hz).min(1.0);
             // The sides hear the same low modes and different high ones.
             let apart = 0.8 * (freq_hz / 800.0).min(1.0) * rng.next_bipolar();
             // A few modes stand for the many of a real plate: their power adds up, not their amplitude.
-            let area = sign * self.plate_m2 * fall * sqrt_f32(place) * (self.plate_from_hz / freq_hz);
+            let area = sign * self.plate_m2 * fall * sqrt_f32(place) * (self.plate_from_hz / freq_hz) / bridge;
             *m = BoxMode {
                 freq_hz,
                 q: self.plate_q * (1.0 + 0.3 * rng.next_bipolar()),
-                mass_kg: mean_kg / place,
+                mass_kg: mean_kg / (place * bridge * bridge),
                 heard_m: [area * (1.0 + apart) / self.mics_m[0][0], area * (1.0 - apart) / self.mics_m[1][0]],
             };
         }
@@ -179,9 +197,10 @@ impl<const LANES: usize> SoundBoard<LANES> {
         self.rate = AIR_DENSITY / (4.0 * PI) * sample_rate;
     }
 
-    /// How much a string of this impedance sounds sharp (above 0) or flat on this body at a frequency, in semitones. Close to a resonance
-    /// the body also swallows the swing towards it, and what goes on to sound is the swing along the top, which keeps its pitch.
-    pub fn detuning(&self, body: &SoundBox, freq_hz: f32, impedance: f32) -> f32 {
+    /// How much a string of this impedance sounds sharp (above 0) or flat on this body at a frequency, in semitones. If `one_way`, only
+    /// one direction of the swing moves the body: close to a resonance the body swallows it, and what goes on to sound is the other,
+    /// which keeps its pitch.
+    pub fn detuning(&self, body: &SoundBox, freq_hz: f32, impedance: f32, one_way: bool) -> f32 {
         let mut modes = [[BoxMode::default(); 4]; LANES];
         body.modes(modes.as_flattened_mut());
         let (mut lost, mut stored) = (0.0, 0.0);
@@ -193,7 +212,7 @@ impl<const LANES: usize> SoundBoard<LANES> {
             stored += part * apart;
         }
         // Against the second or so in which a pitch is heard.
-        let decay = freq_hz * impedance * lost;
+        let decay = if one_way { freq_hz * impedance * lost } else { 0.0 };
         -12.0 / core::f32::consts::LN_2 / PI * impedance * stored / (1.0 + decay * decay)
     }
 
@@ -251,7 +270,7 @@ mod tests {
     const BOX: SoundBox = SoundBox {
         top_hz: 150.0, top_q: 18.0, top_kg: 0.16, top_m2: 0.055, volume_m3: 0.022, hole_radius_m: 0.05, air_q: 22.0,
         plate_from_hz: 240.0, plate_step_hz: 32.0, plate_to_hz: 9000.0, plate_q: 40.0, plate_mobility: 0.008,
-        plate_m2: 0.012, bright_hz: 1800.0, mics_m: [[1.0, 1.0]; 2], seed: 7,
+        plate_m2: 0.012, bright_hz: 1800.0, bridge_hz: 0.0, bridge_q: 1.0, mics_m: [[1.0, 1.0]; 2], seed: 7,
     };
 
     /// The air in the box pushes both modes apart, and the hole cancels the top far below them.
@@ -282,6 +301,23 @@ mod tests {
             sum += re / 400.0;
         }
         assert!((sum / 0.008 - 1.0).abs() < 0.25, "{sum}");
+    }
+
+    /// The mean mobility follows the square of what the bridge passes on: a hill at its resonance and a fall above.
+    #[test]
+    fn a_tall_bridge_makes_a_hill() {
+        let tall = SoundBox { bridge_hz: 1000.0, bridge_q: 2.0, ..BOX };
+        let mut b = SoundBoard::<24>::new();
+        b.tune(&tall, 48_000.0);
+        let y: Vec<f32> = (0..24_000).map(|n| b.process(if n == 0 { 1.0 } else { 0.0 }, 0.0).0).collect();
+        let mean = |from: f64, to: f64| (0..60).map(|i| {
+            let w = std::f64::consts::TAU * (from + (to - from) * i as f64 / 60.0) / 48_000.0;
+            let re: f64 = y.iter().enumerate().map(|(n, v)| *v as f64 * (w * n as f64).cos()).sum();
+            assert!(re > 0.0);
+            re / 60.0
+        }).sum::<f64>();
+        let (low, hill, high) = (mean(300.0, 500.0), mean(850.0, 1150.0), mean(2200.0, 3000.0));
+        assert!(hill > 2.0 * low && high < 0.25 * low, "{low} {hill} {high}");
     }
 
     /// Strings without loss on a body without loss: what leaves the strings is in the body, and the sum does not grow.
@@ -328,7 +364,7 @@ mod tests {
     fn the_body_pulls_the_pitch() {
         let b = SoundBoard::<24>::new();
         let [air, _] = BOX.air_and_top();
-        let at = |f: f32| b.detuning(&BOX, f, 1.5);
+        let at = |f: f32| b.detuning(&BOX, f, 1.5, true);
         assert!(at(air.freq_hz * 0.85) < -0.01 && at(air.freq_hz * 0.85) > -0.2, "{}", at(air.freq_hz * 0.85));
         let [mut flat, mut sharp] = [0.0f32; 2];
         for i in 0..400 {
