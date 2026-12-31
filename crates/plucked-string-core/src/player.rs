@@ -28,6 +28,8 @@ pub struct Hands {
     pub pick_noise: f32,
     /// 0 plays with the pick, 1 with the fingers.
     pub finger_mix: f32,
+    /// How long the string rolls off a finger: 1 for the soft tip, less for one that plays with the edge of the nail.
+    pub fingertip: f32,
     /// How firmly a palm-muted note is held, and what the controller adds to every note.
     pub palm_mute: f32,
     pub palm_mute_always: f32,
@@ -325,7 +327,7 @@ impl<const LEN: usize> StringPlayer<LEN> {
         // A pick sweeps along the strings, a finger also lifts them.
         let (fy, fx) = (0.50 + 0.12 * finger, if up { -0.86 } else { 0.86 });
         let edge = (0.00042 - 0.00030 * clamp(h.pick_hardness, 0.0, 1.0)) * (1.5 - 0.6 * vel);
-        let release = edge + (0.0011 - 0.0005 * vel - edge) * finger;
+        let release = edge + ((0.0011 - 0.0005 * vel) * h.fingertip - edge) * finger;
         let period = 1.0 / midi_to_hz(self.base_pitch);
         let place = h.pluck_m * (1.0 + 0.03 * rng.next_bipolar()) * if n.direction == PickDirection::Thumb { 1.25 } else { 1.0 };
         self.stroke = Stroke {
@@ -504,7 +506,7 @@ mod tests {
 
     const SR: f32 = 48_000.0;
     const HANDS: Hands = Hands {
-        force_n: 1.6, pluck_m: 0.09, longest_pull_s: 0.005, slap_m: 0.18, slap_speed: 3.0, pop_n: 5.0, pick_hardness: 0.6, pick_noise: 0.0, finger_mix: 0.0, palm_mute: 0.7, palm_mute_always: 0.0,
+        force_n: 1.6, pluck_m: 0.09, longest_pull_s: 0.005, slap_m: 0.18, slap_speed: 3.0, pop_n: 5.0, pick_hardness: 0.6, pick_noise: 0.0, finger_mix: 0.0, fingertip: 1.0, palm_mute: 0.7, palm_mute_always: 0.0,
         let_ring: 0.0, vibrato_hz: 5.0, vibrato_cents: 20.0, tuning_drift_cents: 0.0, squeak: 0.3, idle_mute: 1.0,
     };
 

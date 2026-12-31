@@ -1,5 +1,6 @@
 //! Prototypes that compare ways to compute a string which hits its frets. Values are in SI units.
 //! Kept as the record of a decision; the product does not use this code.
+pub mod acoustic_bass;
 pub mod bass;
 pub mod electric;
 pub mod modal;

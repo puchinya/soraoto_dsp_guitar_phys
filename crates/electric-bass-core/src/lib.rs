@@ -295,6 +295,7 @@ impl ElectricBassEngine {
             pick_hardness: self.get(P::PickHardness),
             pick_noise: self.get(P::PickNoise),
             finger_mix: self.get(P::FingerMix),
+            fingertip: 1.0,
             palm_mute: self.get(P::PalmMuteDepth),
             palm_mute_always: self.palm_mute * self.get(P::PalmMuteDepth),
             let_ring: self.let_ring,

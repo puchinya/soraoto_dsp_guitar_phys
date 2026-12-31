@@ -3,6 +3,13 @@
 version = 4
 
 [[package]]
+name = "acoustic-bass-core"
+version = "1.0.1"
+dependencies = [
+ "plucked-string-core",
+]
+
+[[package]]
 name = "electric-bass-core"
 version = "1.0.1"
 dependencies = [
@@ -24,6 +31,7 @@ version = "1.0.1"
 name = "string-method"
 version = "0.0.0"
 dependencies = [
+ "acoustic-bass-core",
  "electric-bass-core",
  "electric-guitar-core",
  "plucked-string-core",

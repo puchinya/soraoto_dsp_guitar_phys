@@ -12,6 +12,7 @@
 | [docs/specs/v1-finish-line.md](specs/v1-finish-line.md) | **v1.0.0 完了仕様書（Finish Line & Evaluation Suite）** | 完全物理合成（Option A）の全 7 領域 20 項目完了マップ、スコープ外境界線、完了判定 4 ゲート、最終試聴評価用サンプル曲＆`.guitardsl` 一覧 |
 | [docs/specs/electric-guitar-spec.md](specs/electric-guitar-spec.md) | **エレキギター仕様書** | 弾き方、ピックアップ、回路、4機種、全22パラメータ、負荷、デモ |
 | [docs/specs/electric-bass-spec.md](specs/electric-bass-spec.md) | **エレキベース仕様書** | スラップ、プル、フレットレス、3機種、全25パラメータ、負荷、デモ |
+| [docs/specs/acoustic-bass-spec.md](specs/acoustic-bass-spec.md) | **アコースティックベース仕様書** | 胴のモデル、弦との結合、2機種、全22パラメータ、負荷、デモ |
 | [docs/design/dsp-architecture.md](design/dsp-architecture.md) | **実装・最適化設計書（Implementation Design）** | クレート責務分離、`#![no_std]` ゼロヒープ固定メモリ設計、WASM ABI 1.0 ライフサイクルと LIFO アリーナ、WASM `simd128` 最適化・キャッシュ戦略、メタデータ＆Body IR 生成パイプライン |
 | [docs/design/string-method.md](design/string-method.md) | **弦の計算方式の決定記録** | 新しい楽器の弦に使う方式の比較(負荷・基準との差・安定性)と選んだ理由 |
 

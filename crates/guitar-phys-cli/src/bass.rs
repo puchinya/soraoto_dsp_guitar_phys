@@ -11,9 +11,9 @@ use crate::electric::{amp, save};
 use crate::{Timeline, SAMPLE_RATE};
 
 /// Start and length in beats, string (1 is G, 5 the low B), fret, velocity, articulation.
-type Step = (f32, f32, u8, f32, f32, A);
+pub(crate) type Step = (f32, f32, u8, f32, f32, A);
 
-fn line(bpm: f32, direction: D, steps: &[Step]) -> Timeline {
+pub(crate) fn line(bpm: f32, direction: D, steps: &[Step]) -> Timeline {
     let mut t = Timeline::new();
     for &(at, beats, string, fret, velocity, articulation) in steps {
         let id = t.alloc_id();
@@ -46,7 +46,7 @@ fn play(mut t: Timeline, model: Model, params: &[(P, f32)], sec: f32) -> Vec<f32
 }
 
 /// The steps again, `bars` of four beats later.
-fn twice(steps: &[Step], bars: f32) -> Vec<Step> {
+pub(crate) fn twice(steps: &[Step], bars: f32) -> Vec<Step> {
     steps.iter().copied().chain(steps.iter().map(|s| (s.0 + 4.0 * bars, s.1, s.2, s.3, s.4, s.5))).collect()
 }
 

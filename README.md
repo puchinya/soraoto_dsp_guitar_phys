@@ -45,6 +45,7 @@ cargo run --release -p guitar-phys-cli -- --song samples/sample_gozen0jino_page.
 | --- | --- |
 | `--song <path>` | 指定した `.guitardsl` のみレンダリング |
 | `--electric` | エレキギターのデモのみレンダリング |
+| `--acoustic-bass` | アコースティックベースのデモのみレンダリング |
 | `--bass` | エレキベースのデモのみレンダリング |
 | `--eval-songs` | 評価用サンプル曲のみレンダリング |
 | `--strum-speed <value>` | ストロークの速さ |
@@ -84,7 +85,7 @@ python3 tools/append_custom_sections.py \
 
 ```bash
 # ユニットテスト・音響回帰テスト
-cargo test -p soraoto-plugin-abi -p plucked-string-core -p acoustic-guitar-core -p electric-guitar-core -p electric-bass-core
+cargo test -p soraoto-plugin-abi -p plucked-string-core -p acoustic-guitar-core -p electric-guitar-core -p electric-bass-core -p acoustic-bass-core
 
 # ABI 適合テスト（Node.js が必要。先に WebAssembly をビルドしてください）
 node tests/wasm/abi-conformance.test.mjs
@@ -101,6 +102,7 @@ crates/
   acoustic-guitar-core/  アコースティックギターの音源エンジン（ABI 非依存）
   electric-guitar-core/  エレキギターの音源エンジン（ABI 非依存、アンプは含まない）
   electric-bass-core/    エレキベースの音源エンジン（ABI 非依存、アンプは含まない）
+  acoustic-bass-core/    フレット付きアコースティックベースの音源エンジン（ABI 非依存、部屋の響きは含まない）
   guitar-phys-wasm/      WebAssembly プラグイン
   guitar-phys-cli/       WAV レンダラ
   soraoto-plugin-abi/    Plugin ABI 1.0 の型定義と CBOR コーデック
