@@ -48,6 +48,10 @@ pub enum Articulation {
     LetRing = 13,
     Staccato = 14,
     Accent = 15,
+    /// The thumb hits the string so that it beats on the frets.
+    Slap = 16,
+    /// A finger pulls the string away from the neck and lets it snap back.
+    Pop = 17,
 }
 
 impl Articulation {
@@ -67,6 +71,8 @@ impl Articulation {
             13 => Self::LetRing,
             14 => Self::Staccato,
             15 => Self::Accent,
+            16 => Self::Slap,
+            17 => Self::Pop,
             _ => Self::Normal,
         }
     }

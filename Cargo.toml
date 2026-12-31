@@ -5,6 +5,7 @@ members = [
     "crates/plucked-string-core",
     "crates/acoustic-guitar-core",
     "crates/electric-guitar-core",
+    "crates/electric-bass-core",
     "crates/guitar-phys-wasm",
     "crates/guitar-phys-cli",
 ]

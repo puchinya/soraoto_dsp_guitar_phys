@@ -2,8 +2,8 @@
 //! length and tension. The instruments share it; the values that depend on the instrument are in [`Hands`].
 
 use crate::event::PlayEvent;
-use crate::fretted_string::{FrettedString, FrettedStringSpec, Push, Touch};
-use crate::math::{abs_f32, clamp, cos_f32, exp2_f32, midi_to_hz, sin_f32, sqrt_f32, Rng, PI, TWO_PI};
+use crate::fretted_string::{FrettedString, FrettedStringSpec, Hammer, NeckSurface, Push, Touch};
+use crate::math::{abs_f32, clamp, cos_f32, exp2_f32, floor_f32, midi_to_hz, sin_f32, sqrt_f32, Rng, PI, TWO_PI};
 use crate::string_wg::{Articulation, PickDirection};
 
 /// The state of the hands is looked at this often.
@@ -16,6 +16,13 @@ pub struct Hands {
     pub force_n: f32,
     /// Where the string is plucked, from the bridge.
     pub pluck_m: f32,
+    /// The pull before the string is let go lasts a part of the period, but not longer than this.
+    pub longest_pull_s: f32,
+    /// Where the thumb slaps and a finger pops, from the bridge.
+    pub slap_m: f32,
+    /// Speed of the hardest slap in m/s and force of the hardest pop in newtons.
+    pub slap_speed: f32,
+    pub pop_n: f32,
     /// 0 is a soft pick, 1 a hard one.
     pub pick_hardness: f32,
     pub pick_noise: f32,
@@ -71,6 +78,8 @@ struct Stroke {
 pub struct StringPlayer<const LEN: usize> {
     pub string: FrettedString<LEN>,
     length_m: f32,
+    /// No frets: the finger glides, and its vibrato goes both ways.
+    smooth: bool,
     /// 1 for a rough winding, 0 for a plain or flat one.
     roughness: f32,
     sample_rate: f32,
@@ -87,9 +96,15 @@ pub struct StringPlayer<const LEN: usize> {
     slide_step: u32,
     slide_left: u32,
     slide_offset: f32,
+    /// How far one step goes, in semitones: from fret to fret, or a small part of it on a smooth board.
+    slide_grain: f32,
     squeak: f32,
     noise_state: f32,
     stroke: Stroke,
+    /// The thumb of a slap, and how long it stays near the string.
+    thumb: Hammer,
+    thumb_m: f32,
+    thumb_left: u32,
     node: Touch,
     node_left: u32,
     palm: f32,
@@ -110,6 +125,7 @@ impl<const LEN: usize> StringPlayer<LEN> {
         Self {
             string: FrettedString::new(spec),
             length_m: spec.length_m,
+            smooth: matches!(spec.neck.surface, NeckSurface::Smooth(_)),
             roughness,
             sample_rate: 48_000.0,
             clock: 0,
@@ -124,9 +140,13 @@ impl<const LEN: usize> StringPlayer<LEN> {
             slide_step: 1,
             slide_left: 0,
             slide_offset: 0.0,
+            slide_grain: 1.0,
             squeak: 0.0,
             noise_state: 0.0,
             stroke: Stroke { force: [0.0; 2], distance_m: 0.0, pull: 1.0, release: 1.0, noise: 0.0, grip: 0.0, at: 0.0, on: false },
+            thumb: Hammer { mass_kg: 1.0, stiffness: 0.0, speed: 0.0, depth_m: 0.0 },
+            thumb_m: 0.0,
+            thumb_left: 0,
             node: Touch { distance_m: 0.0, grip: 0.0 },
             node_left: 0,
             palm: 0.0,
@@ -143,6 +163,15 @@ impl<const LEN: usize> StringPlayer<LEN> {
         }
     }
 
+    /// Puts another string on. Call [`prepare`](Self::prepare) afterwards.
+    pub fn refit(&mut self, spec: FrettedStringSpec, roughness: f32) {
+        self.string.refit(spec);
+        self.length_m = spec.length_m;
+        self.smooth = matches!(spec.neck.surface, NeckSurface::Smooth(_));
+        self.roughness = roughness;
+        (self.stop, self.slide_offset) = (0.0, 0.0);
+    }
+
     pub fn prepare(&mut self, sample_rate: f32) {
         self.sample_rate = sample_rate;
         self.string.prepare(sample_rate);
@@ -156,6 +185,7 @@ impl<const LEN: usize> StringPlayer<LEN> {
         self.held = false;
         self.let_ring = false;
         self.stroke.on = false;
+        self.thumb_left = 0;
         self.node_left = 0;
         self.slide_left = 0;
         self.squeak = 0.0;
@@ -170,9 +200,14 @@ impl<const LEN: usize> StringPlayer<LEN> {
         self.event_id
     }
 
+    /// Where the finger stands, in semitones above the nut.
+    pub fn stop_now(&self) -> f32 {
+        self.stop + self.slide_offset
+    }
+
     /// A note is on it that has not faded away: another note should take another string if it can.
     pub fn is_busy(&self) -> bool {
-        self.stroke.on || (self.string.is_awake() && (self.held || self.let_ring) && self.string.level() > 1e-7)
+        self.stroke.on || self.thumb_left > 0 || (self.string.is_awake() && (self.held || self.let_ring) && self.string.level() > 1e-7)
     }
 
     fn samples(&self, sec: f32) -> f32 {
@@ -200,6 +235,7 @@ impl<const LEN: usize> StringPlayer<LEN> {
         self.node_left = 0;
         self.slide_left = 0;
         self.slide_offset = 0.0;
+        self.thumb_left = 0;
         self.clock = 0;
 
         let from = self.stop;
@@ -218,8 +254,11 @@ impl<const LEN: usize> StringPlayer<LEN> {
         if legato {
             match n.articulation {
                 Articulation::Slide | Articulation::Gliss if abs_f32(self.stop - from) >= 1.0 => {
-                    let steps = abs_f32(self.stop - from) as u32;
-                    let sec = if n.articulation == Articulation::Slide { 0.055 } else { 0.012 * steps as f32 + 0.05 };
+                    let way = abs_f32(self.stop - from);
+                    let short = if self.smooth { 0.090 } else { 0.055 };
+                    let sec = if n.articulation == Articulation::Slide { short } else { 0.012 * floor_f32(way) + 0.05 };
+                    let steps = if self.smooth { clamp(8.0 * way, 1.0, self.samples(sec) / (2 * CONTROL) as f32) as u32 } else { way as u32 };
+                    self.slide_grain = if self.smooth { way / steps as f32 } else { 1.0 };
                     self.slide_to = self.stop;
                     self.slide_left = steps;
                     self.slide_step = ((self.samples(sec) / steps as f32) as u32).max(1);
@@ -255,6 +294,27 @@ impl<const LEN: usize> StringPlayer<LEN> {
             return;
         }
         self.tune();
+        if n.articulation == Articulation::Slap {
+            // The side of the thumb with the weight of the hand behind it.
+            self.stroke.on = false;
+            self.thumb = Hammer { mass_kg: 0.016, stiffness: 1.6e5, speed: -h.slap_speed * (0.10 + 0.90 * vel), depth_m: 0.0 };
+            self.thumb_m = h.slap_m.min(0.47 * length);
+            self.thumb_left = self.samples(0.030) as u32;
+            return;
+        }
+        if n.articulation == Articulation::Pop {
+            let force = h.pop_n * (0.08 + 0.92 * vel);
+            self.stroke = Stroke {
+                force: [force, 0.25 * force],
+                distance_m: (0.85 * h.slap_m).min(0.47 * length),
+                pull: self.samples(h.longest_pull_s.min(0.005)),
+                release: self.samples(0.0004).max(1.5),
+                grip: if sounding { 0.5 } else { 0.0 },
+                on: true,
+                ..Stroke::default()
+            };
+            return;
+        }
         let finger = match n.direction {
             PickDirection::Finger | PickDirection::Thumb => h.finger_mix.max(1.0),
             _ => h.finger_mix,
@@ -271,7 +331,7 @@ impl<const LEN: usize> StringPlayer<LEN> {
         self.stroke = Stroke {
             force: [fy * force, fx * force],
             distance_m: place.min(0.47 * length),
-            pull: self.samples(clamp(0.35 * period, 0.0012, 0.0050)),
+            pull: self.samples(clamp(0.35 * period, 0.0012, h.longest_pull_s)),
             release: self.samples(release).max(1.5),
             noise: h.pick_noise * (0.02 + 0.05 * self.roughness) * (1.0 - finger),
             grip: if sounding { 0.5 } else { 0.0 },
@@ -318,6 +378,7 @@ impl<const LEN: usize> StringPlayer<LEN> {
         self.held = false;
         self.let_ring = false;
         self.stroke.on = false;
+        self.thumb_left = 0;
         self.node_left = 0;
         self.release_decay = 220.0;
     }
@@ -341,7 +402,7 @@ impl<const LEN: usize> StringPlayer<LEN> {
         if self.slide_left > 0 && self.age >= self.slide_step {
             self.age = 0;
             self.slide_left -= 1;
-            let toward = if self.slide_offset > 0.0 { 1.0 } else { -1.0 };
+            let toward = if self.slide_offset > 0.0 { self.slide_grain } else { -self.slide_grain };
             self.slide_offset = if self.slide_left == 0 { 0.0 } else { self.slide_offset - toward };
             if self.slide_left == 0 {
                 self.squeak = 0.0;
@@ -359,8 +420,9 @@ impl<const LEN: usize> StringPlayer<LEN> {
             if self.vibrato_phase >= 1.0 {
                 self.vibrato_phase -= 1.0;
             }
-            // A finger can only pull the string sharp.
-            vibrato = 0.01 * h.vibrato_cents * self.vibrato * (1.0 - cos_f32(TWO_PI * self.vibrato_phase));
+            let turn = TWO_PI * self.vibrato_phase;
+            // Behind a fret a finger can only pull the string sharp. On a smooth board it rolls to both sides.
+            vibrato = 0.01 * h.vibrato_cents * self.vibrato * if self.smooth { sin_f32(turn) } else { 1.0 - cos_f32(turn) };
         }
         self.string.set_pitch(self.base_pitch + self.slide_offset + self.drift + self.bend + vibrato);
 
@@ -393,12 +455,16 @@ impl<const LEN: usize> StringPlayer<LEN> {
     /// Moves the string on by one sample. Returns its force on the bridge.
     #[inline]
     pub fn tick(&mut self, bridge_speed: [f32; 2], h: &Hands, rng: &mut Rng) -> [f32; 2] {
-        if self.clock % CONTROL == 0 && (self.string.is_awake() || self.stroke.on) {
+        if self.clock % CONTROL == 0 && (self.string.is_awake() || self.stroke.on || self.thumb_left > 0) {
             self.control(h);
         }
         self.clock = self.clock.wrapping_add(1);
         let mut push = Push { bridge_speed, ..Push::default() };
         push.touch[1] = self.touching;
+        if self.thumb_left > 0 {
+            self.thumb_left -= 1;
+            self.string.strike(&mut self.thumb, self.thumb_m);
+        }
         if self.stroke.on {
             self.pluck(&mut push, rng);
         } else if self.squeak > 0.0 {
@@ -438,7 +504,7 @@ mod tests {
 
     const SR: f32 = 48_000.0;
     const HANDS: Hands = Hands {
-        force_n: 1.6, pluck_m: 0.09, pick_hardness: 0.6, pick_noise: 0.0, finger_mix: 0.0, palm_mute: 0.7, palm_mute_always: 0.0,
+        force_n: 1.6, pluck_m: 0.09, longest_pull_s: 0.005, slap_m: 0.18, slap_speed: 3.0, pop_n: 5.0, pick_hardness: 0.6, pick_noise: 0.0, finger_mix: 0.0, palm_mute: 0.7, palm_mute_always: 0.0,
         let_ring: 0.0, vibrato_hz: 5.0, vibrato_cents: 20.0, tuning_drift_cents: 0.0, squeak: 0.3, idle_mute: 1.0,
     };
 
@@ -446,7 +512,7 @@ mod tests {
         let c = 2.0 * 0.648 * midi_to_hz(45.0);
         let mut p = Box::new(StringPlayer::new(FrettedStringSpec {
             open_midi: 45.0, length_m: 0.648, mass_kg_per_m: 72.0 / (c * c), inharmonicity: 8.0e-5, decay: 0.7, decay_hf: 4.0e-7,
-            stopped_decay: 0.3, detune_cents: 0.5, turn_rate: 1.0, elasticity: 0.0,
+            stopped_decay: 0.3, stopped_decay_hf: 0.0, detune_cents: 0.5, turn_rate: 1.0, elasticity: 0.0,
             neck: Neck { surface: NeckSurface::Frets(22), nut_height_m: 0.0005, bridge_height_m: 0.0034, stiffness: 1.0e6, loss: 0.05 },
         }, 1.0));
         p.prepare(SR);
@@ -482,7 +548,7 @@ mod tests {
         let all: Vec<Vec<f32>> = [
             Articulation::Normal, Articulation::Hammer, Articulation::Pull, Articulation::Slide, Articulation::Gliss,
             Articulation::Vibrato, Articulation::PalmMute, Articulation::Harmonic, Articulation::DeadNote, Articulation::Staccato,
-            Articulation::Accent, Articulation::Mute,
+            Articulation::Accent, Articulation::Mute, Articulation::Slap, Articulation::Pop,
         ]
         .into_iter()
         .map(|a| {
@@ -526,6 +592,28 @@ mod tests {
         let out = run(&mut p, &HANDS, 1.0);
         let end = &out[(0.3 * SR) as usize..];
         assert!(tone(end, 220.0) > 30.0 * tone(end, 110.0));
+    }
+
+    /// Another string at another rate sounds the same whether it is new or put on in place of one that was played.
+    #[test]
+    fn a_string_put_on_is_like_a_new_one() {
+        let mut used = player();
+        used.start(&note(50.0, 5.0, Articulation::Slide), &HANDS, &mut Rng::new(3));
+        run(&mut used, &HANDS, 0.3);
+        let c = 2.0 * 0.62 * midi_to_hz(45.0);
+        let spec = FrettedStringSpec {
+            open_midi: 45.0, length_m: 0.62, mass_kg_per_m: 60.0 / (c * c), inharmonicity: 2.0e-4, decay: 1.7, decay_hf: 9.0e-7,
+            stopped_decay: 0.3, stopped_decay_hf: 1.0e-7, detune_cents: 0.7, turn_rate: 2.0, elasticity: 100.0,
+            neck: Neck { surface: NeckSurface::Smooth(24), nut_height_m: 0.0004, bridge_height_m: 0.003, stiffness: 5.0e5, loss: 0.05 },
+        };
+        let mut new = Box::new(StringPlayer::<2048>::new(spec, 0.5));
+        used.refit(spec, 0.5);
+        let [a, b] = [&mut used, &mut new].map(|p| {
+            p.prepare(44_100.0);
+            p.start(&note(50.0, 5.0, Articulation::Normal), &HANDS, &mut Rng::new(3));
+            run(p, &HANDS, 0.3)
+        });
+        assert!(rms(&a) > 0.0 && a == b);
     }
 
     #[test]

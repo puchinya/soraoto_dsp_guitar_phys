@@ -10,6 +10,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "electric-bass-core"
+version = "1.0.1"
+dependencies = [
+ "plucked-string-core",
+]
+
+[[package]]
 name = "electric-guitar-core"
 version = "1.0.1"
 dependencies = [
@@ -21,6 +28,7 @@ name = "guitar-phys-cli"
 version = "1.0.1"
 dependencies = [
  "acoustic-guitar-core",
+ "electric-bass-core",
  "electric-guitar-core",
  "plucked-string-core",
 ]

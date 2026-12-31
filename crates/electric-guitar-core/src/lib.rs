@@ -9,10 +9,9 @@ use plucked_string_core::body_modes::BodyModes;
 use plucked_string_core::dynamics::soft_ceil;
 use plucked_string_core::event::PlayEvent;
 use plucked_string_core::math::{abs_f32, clamp, floor_f32, Rng};
-use plucked_string_core::pickup::{PickupCircuit, Poles};
+use plucked_string_core::pickup_set::PickupSet;
 use plucked_string_core::player::{Hands, Note, StringPlayer};
-use plucked_string_core::simd::F32x4;
-use profile::{profile, string_spec, ElectricGuitarProfile, Model, StringSet, FRETS, MAX_PICKUPS, STANDARD_TUNING, STRING_COUNT};
+use profile::{profile, string_spec, ElectricGuitarProfile, Model, StringSet, FRETS, STANDARD_TUNING, STRING_COUNT};
 
 /// Slots of a string: down to 47 Hz at 192 kHz.
 const LEN: usize = 4096;
@@ -89,12 +88,6 @@ impl ElectricGuitarParamId {
     }
 }
 
-#[derive(Copy, Clone)]
-struct Coil {
-    pickup: usize,
-    distance_m: f32,
-}
-
 pub struct ElectricGuitarEngine {
     sample_rate: f32,
     values: [f32; ElectricGuitarParamId::ALL.len()],
@@ -103,13 +96,7 @@ pub struct ElectricGuitarEngine {
     players: [StringPlayer<LEN>; STRING_COUNT],
     allocator: StringAllocator<STRING_COUNT>,
     modes: BodyModes,
-    poles: [[Poles; GROUPS]; MAX_PICKUPS],
-    /// How strongly each string works on the pickups.
-    magnetism: [[f32; 4]; GROUPS],
-    /// Part of each pickup now, and where the switch takes it.
-    mix: [f32; MAX_PICKUPS],
-    mix_target: [f32; MAX_PICKUPS],
-    circuit: PickupCircuit,
+    pickups: PickupSet<GROUPS>,
     circuit_stale: bool,
     gain: f32,
     bridge_speed: f32,
@@ -139,11 +126,7 @@ impl ElectricGuitarEngine {
             }),
             allocator: StringAllocator::new(),
             modes: BodyModes::new(),
-            poles: [[Poles::new(); GROUPS]; MAX_PICKUPS],
-            magnetism: [[0.0; 4]; GROUPS],
-            mix: [0.0; MAX_PICKUPS],
-            mix_target: [0.0; MAX_PICKUPS],
-            circuit: PickupCircuit::new(),
+            pickups: PickupSet::new(),
             circuit_stale: true,
             gain: 0.0,
             bridge_speed: 0.0,
@@ -204,15 +187,11 @@ impl ElectricGuitarEngine {
             let damping = 0.55 + 1.5 * self.get(P::StringDamping);
             let (mut spec, roughness) = string_spec(self.profile, set, s, damping, 2.0 * self.get(P::Inharmonicity), self.get(P::FretBuzz));
             spec.elasticity *= 2.0 * self.get(P::PitchGlide);
-            self.magnetism[s / 4][s % 4] = profile::magnetism(spec.mass_kg_per_m);
-            self.players[s] = StringPlayer::new(spec, roughness);
+            self.pickups.set_string(s, spec.mass_kg_per_m);
+            self.players[s].refit(spec, roughness);
             self.players[s].prepare(self.sample_rate);
         }
-        for (poles, p) in self.poles.iter_mut().zip(self.profile.pickups) {
-            for group in poles {
-                group.prepare(&p.pole, self.sample_rate);
-            }
-        }
+        self.pickups.prepare(self.profile.pickups, self.sample_rate);
         self.tune_body();
         self.turn_switch();
         self.reset();
@@ -222,13 +201,9 @@ impl ElectricGuitarEngine {
         for p in &mut self.players {
             p.reset();
         }
-        for p in self.poles.iter_mut().flatten() {
-            p.reset();
-        }
         self.allocator.reset();
         self.modes.reset();
-        self.circuit.reset();
-        self.mix = self.mix_target;
+        self.pickups.reset();
         self.gain = self.get(ElectricGuitarParamId::MasterGain);
         self.bridge_speed = 0.0;
         (self.palm_mute, self.let_ring, self.damper, self.pick_position) = (0.0, 0.0, 0.0, None);
@@ -241,19 +216,8 @@ impl ElectricGuitarEngine {
     fn turn_switch(&mut self) {
         let last = self.profile.switch.len() - 1;
         let at = floor_f32(self.get(ElectricGuitarParamId::Pickup) * last as f32 + 0.5) as usize;
-        self.mix_target = self.profile.switch[at.min(last)];
+        self.pickups.switch(self.profile.switch[at.min(last)]);
         self.circuit_stale = true;
-    }
-
-    fn wire_circuit(&mut self) {
-        let mut on = self.profile.pickups.iter().zip(self.mix_target).filter(|(_, m)| *m > 0.0).map(|(p, _)| p.coil);
-        let Some(first) = on.next() else { return };
-        let coil = on.fold(first, |a, b| a.beside(&b));
-        // The ear hears a control that turns evenly in decibels: an audio taper.
-        let taper = |v: f32| if v >= 1.0 { 1.0 } else { 0.35 * v + 0.65 * v * v * v };
-        let (volume, tone) = (self.get(ElectricGuitarParamId::Volume), self.get(ElectricGuitarParamId::Tone));
-        self.circuit.set(&coil, &self.profile.controls, taper(volume), taper(tone), self.sample_rate);
-        self.circuit_stale = false;
     }
 
     /// Open pitches of the strings, with the capo.
@@ -273,6 +237,11 @@ impl ElectricGuitarEngine {
         Hands {
             force_n: 1.9,
             pluck_m: position * self.profile.scale_m,
+            longest_pull_s: 0.005,
+            // Over the last fret.
+            slap_m: 0.28 * self.profile.scale_m,
+            slap_speed: 3.0,
+            pop_n: 5.0,
             pick_hardness: self.get(P::PickHardness),
             pick_noise: self.get(P::PickNoise),
             finger_mix: self.get(P::FingerMix),
@@ -356,31 +325,15 @@ impl ElectricGuitarEngine {
 
     pub fn process_block(&mut self, out_l: &mut [f32], out_r: &mut [f32]) {
         if self.circuit_stale {
-            self.wire_circuit();
+            self.pickups.wire(&self.profile.controls, self.get(ElectricGuitarParamId::Volume), self.get(ElectricGuitarParamId::Tone));
+            self.circuit_stale = false;
         }
         let hands = self.hands();
         let master = self.get(ElectricGuitarParamId::MasterGain);
         let follow = 1.0 - plucked_string_core::math::exp_f32(-1.0 / (0.005 * self.sample_rate));
 
-        // The coils that are heard, or were a moment ago.
-        let mut coils = [Coil { pickup: 0, distance_m: 0.0 }; 2 * MAX_PICKUPS];
-        let mut count = 0;
-        for (i, p) in self.profile.pickups.iter().enumerate() {
-            if self.mix_target[i] == 0.0 && self.mix[i] < 1e-4 {
-                self.mix[i] = 0.0;
-                continue;
-            }
-            for side in if p.coil_spacing_m > 0.0 { &[-0.5f32, 0.5][..] } else { &[0.0][..] } {
-                coils[count] = Coil { pickup: i, distance_m: p.distance_m + side * p.coil_spacing_m };
-                count += 1;
-            }
-        }
-        let coils = &coils[..count];
-
+        self.pickups.begin_block();
         for (l, r) in out_l.iter_mut().zip(out_r.iter_mut()) {
-            // Speeds over each pickup: groups of four strings.
-            let mut vy = [[[0.0f32; 4]; GROUPS]; MAX_PICKUPS];
-            let mut vx = [[[0.0f32; 4]; GROUPS]; MAX_PICKUPS];
             let mut force = 0.0;
             // The bridge moves little along the top.
             let bridge = [self.bridge_speed, 0.25 * self.bridge_speed];
@@ -390,34 +343,15 @@ impl ElectricGuitarEngine {
                     continue;
                 }
                 force += f[0] + 0.25 * f[1];
-                for c in coils {
-                    let v = player.string.speed_at(c.distance_m);
-                    vy[c.pickup][s / 4][s % 4] += v[0];
-                    vx[c.pickup][s / 4][s % 4] += v[1];
-                }
+                self.pickups.listen(s, &player.string);
             }
             self.bridge_speed = self.modes.process(force);
 
-            let mut voltage = 0.0;
-            for (i, p) in self.profile.pickups.iter().enumerate() {
-                self.mix[i] += (self.mix_target[i] - self.mix[i]) * follow;
-                if self.mix[i] < 1e-5 {
-                    continue;
-                }
-                // Coils of a humbucker add up; the place of the string over them is their mean.
-                let coils = if p.coil_spacing_m > 0.0 { 2.0 } else { 1.0 };
-                let mean = F32x4::splat(1.0 / coils);
-                let top = F32x4::splat(self.profile.top_motion * self.bridge_speed);
-                let mut sum = F32x4::splat(0.0);
-                for g in 0..GROUPS {
-                    sum = sum + F32x4::load(&self.magnetism[g]) * self.poles[i][g].process(F32x4::load(&vy[i][g]) * mean - top, F32x4::load(&vx[i][g]) * mean);
-                }
-                voltage += self.mix[i] * p.gain * coils * sum.sum();
-            }
+            let voltage = self.pickups.process(self.profile.top_motion * self.bridge_speed);
             self.gain += (master - self.gain) * follow;
             // `LEVEL` puts a hard strum near the level of the acoustic guitar.
             const LEVEL: f32 = 0.10;
-            let out = soft_ceil(self.circuit.process(voltage) * self.gain * LEVEL);
+            let out = soft_ceil(voltage * self.gain * LEVEL);
             *l = out;
             *r = out;
         }

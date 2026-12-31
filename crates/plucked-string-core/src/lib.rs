@@ -11,6 +11,7 @@ pub mod event;
 pub mod fretted_string;
 pub mod math;
 pub mod pickup;
+pub mod pickup_set;
 pub mod player;
 pub mod profile;
 pub mod simd;

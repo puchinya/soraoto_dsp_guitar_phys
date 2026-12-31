@@ -2,11 +2,11 @@
 
 use plucked_string_core::body_modes::BodyMode;
 use plucked_string_core::fretted_string::{FrettedStringSpec, Neck, NeckSurface};
-use plucked_string_core::math::{exp2_f32, ln_f32, midi_to_hz, LN_2};
+use plucked_string_core::math::midi_to_hz;
 use plucked_string_core::pickup::{CoilSpec, ControlSpec, PoleSpec};
+use plucked_string_core::pickup_set::{PickupProfile, MAX_PICKUPS};
 
 pub const STRING_COUNT: usize = 6;
-pub const MAX_PICKUPS: usize = 3;
 pub const STANDARD_TUNING: [f32; STRING_COUNT] = [64.0, 59.0, 55.0, 50.0, 45.0, 40.0];
 pub const FRETS: i32 = 22;
 
@@ -39,17 +39,6 @@ pub enum StringSet {
 }
 
 #[derive(Copy, Clone, Debug)]
-pub struct PickupProfile {
-    /// Middle of the pickup, from the bridge.
-    pub distance_m: f32,
-    /// Distance between the two coils of a humbucker, 0 for a single coil.
-    pub coil_spacing_m: f32,
-    pub pole: PoleSpec,
-    pub coil: CoilSpec,
-    pub gain: f32,
-}
-
-#[derive(Copy, Clone, Debug)]
 pub struct ElectricGuitarProfile {
     pub scale_m: f32,
     pub pickups: &'static [PickupProfile],
@@ -70,12 +59,12 @@ const HUMBUCKER_POLE: PoleSpec = PoleSpec { gap_m: 0.0032, spread_m: 0.0052, off
 
 const fn single(distance_m: f32, inductance_h: f32, resistance_ohm: f32, eddy_ohm: f32) -> PickupProfile {
     let coil = CoilSpec { inductance_h, resistance_ohm, capacitance_f: 110.0e-12, eddy_ohm };
-    PickupProfile { distance_m, coil_spacing_m: 0.0, pole: SINGLE_POLE, coil, gain: 1.0 }
+    PickupProfile { distance_m, coil_spacing_m: 0.0, split_m: 0.0, pole: SINGLE_POLE, coil, gain: 1.0 }
 }
 
 const fn humbucker(distance_m: f32, inductance_h: f32, resistance_ohm: f32, eddy_ohm: f32) -> PickupProfile {
     let coil = CoilSpec { inductance_h, resistance_ohm, capacitance_f: 120.0e-12, eddy_ohm };
-    PickupProfile { distance_m, coil_spacing_m: 0.018, pole: HUMBUCKER_POLE, coil, gain: 0.72 }
+    PickupProfile { distance_m, coil_spacing_m: 0.018, split_m: 0.0, pole: HUMBUCKER_POLE, coil, gain: 0.72 }
 }
 
 const CONTROLS_250K: ControlSpec = ControlSpec { volume_ohm: 250.0e3, tone_ohm: 250.0e3, tone_cap_f: 22.0e-9, cable_f: 480.0e-12, input_ohm: 1.0e6 };
@@ -164,11 +153,6 @@ const FLAT: [Gauge; STRING_COUNT] = [
     Gauge(0.007900, 0.000510, 1.7e-6, 0.1),
 ];
 
-/// Flux of a string against that of a wound fourth. A thick string holds more steel, but its field does not grow as fast as its mass.
-pub fn magnetism(mass_kg_per_m: f32) -> f32 {
-    exp2_f32(0.4 * ln_f32(mass_kg_per_m / 0.00196) / LN_2)
-}
-
 /// A string and the roughness of its winding. `damping`: 1 is a normal set, more for an old one. `buzz`: 0 for high strings, 1 for low.
 pub fn string_spec(p: &ElectricGuitarProfile, set: StringSet, s: usize, damping: f32, stiffness: f32, buzz: f32) -> (FrettedStringSpec, f32) {
     let g = if set == StringSet::Flat { &FLAT[s] } else { &ROUND[s] };
@@ -186,6 +170,7 @@ pub fn string_spec(p: &ElectricGuitarProfile, set: StringSet, s: usize, damping:
         decay: (0.42 + 0.05 * s as f32) * p.decay * damping,
         decay_hf: g.2 * damping,
         stopped_decay: 0.25,
+        stopped_decay_hf: 0.0,
         detune_cents: 0.35,
         turn_rate: 0.9,
         elasticity: STEEL * 0.785_4 * d2 / tension,
