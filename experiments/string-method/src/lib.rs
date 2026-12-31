@@ -2,6 +2,7 @@
 //! Kept as the record of a decision; the product does not use this code.
 pub mod acoustic_bass;
 mod ukulele;
+mod mandolin;
 mod upright_bass;
 pub mod bass;
 pub mod electric;

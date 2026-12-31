@@ -38,6 +38,7 @@ dependencies = [
  "acoustic-guitar-core",
  "electric-bass-core",
  "electric-guitar-core",
+ "mandolin-core",
  "plucked-string-core",
  "ukulele-core",
  "upright-bass-core",
@@ -50,6 +51,13 @@ dependencies = [
  "acoustic-guitar-core",
  "plucked-string-core",
  "soraoto-plugin-abi",
+]
+
+[[package]]
+name = "mandolin-core"
+version = "1.0.1"
+dependencies = [
+ "plucked-string-core",
 ]
 
 [[package]]

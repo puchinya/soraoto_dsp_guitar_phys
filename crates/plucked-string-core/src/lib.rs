@@ -6,6 +6,7 @@ pub mod allocator;
 pub mod body_convolver;
 pub mod body_modes;
 pub mod bridge;
+pub mod course;
 pub mod dynamics;
 pub mod event;
 pub mod fretted_string;

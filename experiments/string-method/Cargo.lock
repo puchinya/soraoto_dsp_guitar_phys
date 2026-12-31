@@ -24,6 +24,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "mandolin-core"
+version = "1.0.1"
+dependencies = [
+ "plucked-string-core",
+]
+
+[[package]]
 name = "plucked-string-core"
 version = "1.0.1"
 
@@ -34,6 +41,7 @@ dependencies = [
  "acoustic-bass-core",
  "electric-bass-core",
  "electric-guitar-core",
+ "mandolin-core",
  "plucked-string-core",
  "ukulele-core",
  "upright-bass-core",
