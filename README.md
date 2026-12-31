@@ -82,7 +82,7 @@ python3 tools/append_custom_sections.py \
 
 ```bash
 # ユニットテスト・音響回帰テスト
-cargo test -p soraoto-plugin-abi -p guitar-phys-core
+cargo test -p soraoto-plugin-abi -p plucked-string-core -p acoustic-guitar-core
 
 # ABI 適合テスト（Node.js が必要。先に WebAssembly をビルドしてください）
 node tests/wasm/abi-conformance.test.mjs
@@ -95,10 +95,11 @@ python3 tools/analyze_samples.py --check
 
 ```text
 crates/
-  guitar-phys-core/    音源エンジン本体（ABI 非依存）
-  guitar-phys-wasm/    WebAssembly プラグイン
-  guitar-phys-cli/     WAV レンダラ
-  soraoto-plugin-abi/  Plugin ABI 1.0 の型定義と CBOR コーデック
+  plucked-string-core/   撥弦楽器に共通の物理モデル（弦・胴・ブリッジ・ストローク）
+  acoustic-guitar-core/  アコースティックギターの音源エンジン（ABI 非依存）
+  guitar-phys-wasm/      WebAssembly プラグイン
+  guitar-phys-cli/       WAV レンダラ
+  soraoto-plugin-abi/    Plugin ABI 1.0 の型定義と CBOR コーデック
 metadata/              パラメータ・プリセット・インターフェースの定義
 samples/               サンプル曲（.guitardsl）
 tools/                 生成・検査用スクリプト

@@ -2,11 +2,11 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 
-use guitar_phys_core::generated_profiles::{PROFILE_STEEL_DREADNOUGHT, PROFILE_STEEL_FINGERSTYLE};
-use guitar_phys_core::math::Rng;
-use guitar_phys_core::string_wg::{Articulation, PickDirection};
-use guitar_phys_core::strum::{chord_change_lift_sec, plan_strum, StrumParams, StrumStroke};
-use guitar_phys_core::{GuitarEngine, GuitarEvent, GuitarParamId};
+use acoustic_guitar_core::generated_profiles::{PROFILE_STEEL_DREADNOUGHT, PROFILE_STEEL_FINGERSTYLE};
+use plucked_string_core::math::Rng;
+use plucked_string_core::string_wg::{Articulation, PickDirection};
+use plucked_string_core::strum::{chord_change_lift_sec, plan_strum, StrumParams, StrumStroke};
+use acoustic_guitar_core::{GuitarEngine, GuitarEvent, GuitarParamId};
 
 use crate::{save_and_report, Timeline, OPEN_STD, SAMPLE_RATE};
 

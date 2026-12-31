@@ -4,15 +4,16 @@ use std::fs::{self, File};
 use std::io::{BufWriter, Write};
 use std::path::Path;
 
-use guitar_phys_core::generated_profiles::{
+use acoustic_guitar_core::generated_profiles::{
     PROFILE_NYLON_CLASSICAL, PROFILE_STEEL_BRIGHT_PICK, PROFILE_STEEL_DREADNOUGHT,
     PROFILE_STEEL_FINGERSTYLE,
 };
-use guitar_phys_core::math::Rng;
-use guitar_phys_core::profile::GuitarProfile;
-use guitar_phys_core::string_wg::{Articulation, PickDirection};
-use guitar_phys_core::strum::{chord_change_lift_sec, plan_strum, StrumParams, StrumStroke};
-use guitar_phys_core::{BodyWood, GuitarEngine, GuitarEvent, GuitarParamId, StringMaterial};
+use plucked_string_core::math::Rng;
+use acoustic_guitar_core::profile::GuitarProfile;
+use plucked_string_core::string_wg::{Articulation, PickDirection};
+use plucked_string_core::strum::{chord_change_lift_sec, plan_strum, StrumParams, StrumStroke};
+use acoustic_guitar_core::{GuitarEngine, GuitarEvent, GuitarParamId};
+use plucked_string_core::profile::{BodyWood, StringMaterial};
 
 pub(crate) const SAMPLE_RATE: f32 = 48_000.0;
 const BLOCK_SIZE: usize = 128;

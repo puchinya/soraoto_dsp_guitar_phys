@@ -1,0 +1,12 @@
+//! The physical models that plucked string instruments share. Values and impulse responses of a certain instrument belong to
+//! the crate of that instrument.
+#![cfg_attr(not(test), no_std)]
+
+pub mod allocator;
+pub mod body_convolver;
+pub mod bridge;
+pub mod dynamics;
+pub mod math;
+pub mod profile;
+pub mod string_wg;
+pub mod strum;

@@ -3,23 +3,32 @@
 version = 4
 
 [[package]]
-name = "guitar-phys-cli"
+name = "acoustic-guitar-core"
 version = "1.0.1"
 dependencies = [
- "guitar-phys-core",
+ "plucked-string-core",
 ]
 
 [[package]]
-name = "guitar-phys-core"
+name = "guitar-phys-cli"
 version = "1.0.1"
+dependencies = [
+ "acoustic-guitar-core",
+ "plucked-string-core",
+]
 
 [[package]]
 name = "guitar-phys-wasm"
 version = "1.0.1"
 dependencies = [
- "guitar-phys-core",
+ "acoustic-guitar-core",
+ "plucked-string-core",
  "soraoto-plugin-abi",
 ]
+
+[[package]]
+name = "plucked-string-core"
+version = "1.0.1"
 
 [[package]]
 name = "soraoto-plugin-abi"

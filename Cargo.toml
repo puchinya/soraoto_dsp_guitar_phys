@@ -2,7 +2,8 @@
 resolver = "2"
 members = [
     "crates/soraoto-plugin-abi",
-    "crates/guitar-phys-core",
+    "crates/plucked-string-core",
+    "crates/acoustic-guitar-core",
     "crates/guitar-phys-wasm",
     "crates/guitar-phys-cli",
 ]

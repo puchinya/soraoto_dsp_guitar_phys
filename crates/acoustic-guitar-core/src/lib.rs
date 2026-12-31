@@ -1,28 +1,26 @@
 #![cfg_attr(not(test), no_std)]
 
-pub mod allocator;
-pub mod body_convolver;
 pub mod generated_body_irs;
 pub mod generated_profiles;
-pub mod math;
 pub mod profile;
-pub mod string_wg;
-pub mod strum;
 
-use allocator::StringAllocator;
-use body_convolver::BodyConvolver;
 use generated_body_irs::body_ir_by_profile_and_wood;
 #[cfg(test)]
 use generated_body_irs::body_ir_by_profile_id;
 use generated_profiles::{profile_by_id, PROFILE_STEEL_DREADNOUGHT};
-use math::{abs_f32, clamp, exp_f32, sanitize, tanh_f32, Rng};
+use plucked_string_core::allocator::StringAllocator;
+use plucked_string_core::body_convolver::BodyConvolver;
+use plucked_string_core::bridge::BridgeCoupling;
+use plucked_string_core::dynamics::OutputLeveler;
+use plucked_string_core::math::{clamp, sanitize, Rng};
 #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
-use math::{simd::sin_f32x4, TWO_PI};
+use plucked_string_core::math::{simd::sin_f32x4, TWO_PI};
 #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
 use core::arch::wasm32::{f32x4, f32x4_extract_lane, f32x4_mul, f32x4_splat};
-pub use profile::{BodyWood, GuitarProfile, StringMaterial, STRING_COUNT};
-use string_wg::{Articulation, GlobalStringParams, PhysicalString, PickDirection, PluckParams};
-use strum::StrumParams;
+use plucked_string_core::profile::{BodyWood, StringMaterial, STRING_COUNT};
+use profile::GuitarProfile;
+use plucked_string_core::string_wg::{Articulation, GlobalStringParams, PhysicalString, PickDirection, PluckParams};
+use plucked_string_core::strum::StrumParams;
 
 /// Standard open-string MIDI pitches ordered from String 1 (high) to String 6 (low).
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -286,36 +284,8 @@ pub struct GuitarEngine {
     cc_damper_prev: f32,
     cc_pick_pos_override: Option<f32>,
 
-    // Per-sample smoothed gain, true-RMS optical leveler (+130 Hz sidechain HPF) + peak limiter, & bridge bus
-    gain_smooth: f32,
-    rms_sq_env: f32,
-    sc_hp_l: f32,
-    sc_hp_r: f32,
-    sc_hp_a: f32,
-    comp_gain_smooth: f32,
-    peak_env: f32,
-    peak_gain_smooth: f32,
-    last_bridge_bus: f32,
-    last_bridge_raw: f32,
-    last_string_lp: [f32; STRING_COUNT],
-    symp_hp_state: f32,
-    symp_hp_a: f32,
-    // Bidirectional low-frequency A0, T(1,1) & B1 bridge-body mode resonators (passive reactive feedback)
-    body_mode_g: [f32; 3],
-    body_mode_a1: [f32; 3],
-    body_mode_a2: [f32; 3],
-    body_mode_x1: [f32; 3],
-    body_mode_x2: [f32; 3],
-    body_mode_y1: [f32; 3],
-    body_mode_y2: [f32; 3],
-    // Precomputed sample-rate-calibrated engine coefficients (zero exp_f32 in process_block!)
-    symp_lp_a: f32,
-    gain_alpha: f32,
-    rms_alpha: f32,
-    gain_att: f32,
-    gain_rel: f32,
-    peak_att: f32,
-    peak_rel: f32,
+    bridge: BridgeCoupling<STRING_COUNT>,
+    leveler: OutputLeveler,
     body_dirty: bool,
     body_air_dirty: bool,
     body_fast_dirty: bool,
@@ -342,34 +312,8 @@ impl GuitarEngine {
             cc_let_ring: 0.0,
             cc_damper_prev: 0.0,
             cc_pick_pos_override: None,
-            gain_smooth: 0.72,
-            rms_sq_env: 0.0,
-            sc_hp_l: 0.0,
-            sc_hp_r: 0.0,
-            sc_hp_a: 0.9831,
-            comp_gain_smooth: 1.0,
-            peak_env: 0.0,
-            peak_gain_smooth: 1.0,
-            last_bridge_bus: 0.0,
-            last_bridge_raw: 0.0,
-            last_string_lp: [0.0; STRING_COUNT],
-            symp_hp_state: 0.0,
-            symp_hp_a: 0.9915,
-            body_mode_g: [0.00045, 0.00067, 0.00095],
-            body_mode_a1: [-1.9980, -1.9960, -1.9930],
-            body_mode_a2: [0.9991, 0.9986, 0.9981],
-            body_mode_x1: [0.0; 3],
-            body_mode_x2: [0.0; 3],
-            body_mode_y1: [0.0; 3],
-            body_mode_y2: [0.0; 3],
-            // Exact 48 kHz defaults; recalculated for any SR in `prepare()`
-            symp_lp_a: 0.7953,
-            gain_alpha: 0.010417,
-            rms_alpha: 0.0007437,
-            gain_att: 0.0011567,
-            gain_rel: 0.00009469,
-            peak_att: 0.0257,
-            peak_rel: 0.000130,
+            bridge: BridgeCoupling::new(),
+            leveler: OutputLeveler::new(0.72),
             body_dirty: true,
             body_air_dirty: false,
             body_fast_dirty: false,
@@ -397,15 +341,8 @@ impl GuitarEngine {
     pub fn prepare(&mut self, sample_rate: f32, _max_frames: usize) {
         self.sample_rate = clamp(sample_rate, 8_000.0, 192_000.0);
         let sr = self.sample_rate;
-        self.symp_lp_a = math::one_pole_coeff(1750.0, sr);
-        self.symp_hp_a = math::one_pole_coeff(65.0, sr);
-        self.sc_hp_a = math::one_pole_coeff(130.0, sr);
-        self.gain_alpha = 1.0 - math::one_pole_coeff(80.0, sr);
-        self.rms_alpha = 1.0 - exp_f32(-1.0 / (0.028 * sr).max(1.0));
-        self.gain_att = 1.0 - exp_f32(-1.0 / (0.018 * sr).max(1.0));
-        self.gain_rel = 1.0 - exp_f32(-1.0 / (0.220 * sr).max(1.0));
-        self.peak_att = 1.0 - exp_f32(-1.0 / (0.000085 * sr).max(1.0));
-        self.peak_rel = 1.0 - exp_f32(-1.0 / (0.180 * sr).max(1.0));
+        self.bridge.prepare(sr);
+        self.leveler.prepare(sr);
         for s in &mut self.strings {
             s.prepare(sr);
         }
@@ -413,20 +350,6 @@ impl GuitarEngine {
         self.body.reset();
         self.reconfigure_body();
         self.allocator.reset();
-        self.rms_sq_env = 0.0;
-        self.sc_hp_l = 0.0;
-        self.sc_hp_r = 0.0;
-        self.comp_gain_smooth = 1.0;
-        self.peak_env = 0.0;
-        self.peak_gain_smooth = 1.0;
-        self.last_bridge_bus = 0.0;
-        self.last_bridge_raw = 0.0;
-        self.last_string_lp = [0.0; STRING_COUNT];
-        self.symp_hp_state = 0.0;
-        self.body_mode_x1 = [0.0; 3];
-        self.body_mode_x2 = [0.0; 3];
-        self.body_mode_y1 = [0.0; 3];
-        self.body_mode_y2 = [0.0; 3];
     }
 
     pub fn reset(&mut self, seed: u64) {
@@ -441,21 +364,8 @@ impl GuitarEngine {
         self.cc_let_ring = 0.0;
         self.cc_damper_prev = 0.0;
         self.cc_pick_pos_override = None;
-        self.rms_sq_env = 0.0;
-        self.sc_hp_l = 0.0;
-        self.sc_hp_r = 0.0;
-        self.comp_gain_smooth = 1.0;
-        self.peak_env = 0.0;
-        self.peak_gain_smooth = 1.0;
-        self.last_bridge_bus = 0.0;
-        self.last_bridge_raw = 0.0;
-        self.last_string_lp = [0.0; STRING_COUNT];
-        self.symp_hp_state = 0.0;
-        self.body_mode_x1 = [0.0; 3];
-        self.body_mode_x2 = [0.0; 3];
-        self.body_mode_y1 = [0.0; 3];
-        self.body_mode_y2 = [0.0; 3];
-        self.gain_smooth = self.params.master_gain;
+        self.bridge.reset();
+        self.leveler.reset(self.params.master_gain);
     }
 
     pub fn apply_profile(&mut self, profile: &'static GuitarProfile) {
@@ -613,13 +523,7 @@ impl GuitarEngine {
     fn update_body_mode_resonators(&mut self) {
         let sr = self.sample_rate.max(8_000.0);
         let freqs = self.effective_body_modes_hz();
-        let qs = [7.0f32, 9.0f32, 8.5f32];
-        for m in 0..3 {
-            let r = clamp(exp_f32(-math::PI * freqs[m] / (qs[m] * sr)), 0.0, 0.9992);
-            self.body_mode_g[m] = 0.5 * (1.0 - r * r);
-            self.body_mode_a1[m] = -2.0 * r * math::cos_f32(math::TWO_PI * freqs[m] / sr);
-            self.body_mode_a2[m] = r * r;
-        }
+        self.bridge.tune(freqs, [7.0, 9.0, 8.5], sr);
     }
 
     fn reconfigure_body(&mut self) {
@@ -843,39 +747,7 @@ impl GuitarEngine {
             * (0.45 + 0.55 * self.params.body_air_resonance)
             * 0.90
             * wood_fb_mul;
-        let symp_lp_a = self.symp_lp_a;
-        let symp_hp_a = self.symp_hp_a;
-        let sc_hp_a = self.sc_hp_a;
         let target_gain = self.params.master_gain;
-        let gain_alpha = self.gain_alpha;
-        // Ultra-clean true-RMS optical acoustic leveler (28 ms RMS integration -> ZERO bass-cycle ripple,
-        // ZERO intermodulation sizzle; smooth 18 ms attack / 220 ms release preserves pristine acoustic clarity).
-        let rms_alpha = self.rms_alpha;
-        let gain_att = self.gain_att;
-        let gain_rel = self.gain_rel;
-        let peak_att = self.peak_att;
-        let peak_rel = self.peak_rel;
-        // RMS threshold = 0.095 (-20.4 dBFS RMS -> gentle musical optical glue for DAW-ready loudness)
-        const RMS_THRESH_SQ: f32 = 0.095 * 0.095;
-        // Transparent peak-limiter knee (instant peak capture + single-stage 0.085 ms smooth attack /
-        // 180 ms slow release -> zero transient soft_ceil clipping AND zero bass-cycle IM buzz!)
-        const PEAK_THRESH: f32 = 0.60;
-        // Wide smooth C1-continuous emergency safety ceiling (never engages on normal or ff acoustic playing)
-        const SOFT_KNEE_T: f32 = 0.82;
-        const SOFT_KNEE_CEIL: f32 = 0.96;
-        const SOFT_KNEE_SPAN: f32 = SOFT_KNEE_CEIL - SOFT_KNEE_T;
-
-        #[inline]
-        fn soft_ceil(x: f32) -> f32 {
-            let ax = abs_f32(x);
-            if ax <= SOFT_KNEE_T {
-                x
-            } else {
-                // C1-continuous emergency safety ceiling (never engages under normal acoustic playing)
-                let mag = SOFT_KNEE_T + SOFT_KNEE_SPAN * tanh_f32((ax - SOFT_KNEE_T) / SOFT_KNEE_SPAN);
-                if x < 0.0 { -mag } else { mag }
-            }
-        }
 
         // Per-string physical spatial bias along bridge saddle:
         // String 1 (index 0, treble E4) -> +1.0 (12F/treble mic R), String 6 (index 5, bass E2) -> -1.0 (soundhole mic L)
@@ -895,31 +767,7 @@ impl GuitarEngine {
             let mut bridge_x_sum = 0.0f32;
             let mut bridge_tilt = 0.0f32;
             let mut tap_sum = 0.0f32;
-            let total_lp = self.last_bridge_bus;
-
-            // Bidirectional low-frequency Helmholtz A0, top-plate T(1,1) & back-plate B1 bridge-body resonators:
-            // Negative reactive return acts as passive mechanical loading at exact mode resonance (zero runaway)
-            // while feeding back phase-shifted wooden cavity/top/back bloom & cross-string sympathy.
-            let raw_in = self.last_bridge_raw;
-            let mut y_modes = [0.0f32; 3];
-            for m in 0..3 {
-                let ym = sanitize(
-                    self.body_mode_g[m] * (raw_in - self.body_mode_x2[m])
-                        - self.body_mode_a1[m] * self.body_mode_y1[m]
-                        - self.body_mode_a2[m] * self.body_mode_y2[m],
-                );
-                self.body_mode_x2[m] = self.body_mode_x1[m];
-                self.body_mode_x1[m] = raw_in;
-                self.body_mode_y2[m] = self.body_mode_y1[m];
-                self.body_mode_y1[m] = ym;
-                y_modes[m] = ym;
-            }
-
-            let body_mode_fb = clamp(
-                -(y_modes[0] * 0.48 + y_modes[1] * 0.36 + y_modes[2] * 0.16) * body_fb_gain,
-                -0.045,
-                0.045,
-            );
+            let body_push = self.bridge.begin(body_fb_gain);
 
             // Batched 6-string vibrato LFO using WASM `simd128` branchless `sin_f32x4`
             #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
@@ -959,8 +807,7 @@ impl GuitarEngine {
 
             for s in 0..STRING_COUNT {
                 // True cross-string wooden bridge coupling + bidirectional A0/T(1,1)/B1 body-mode reaction
-                let symp_drive = (total_lp - self.last_string_lp[s]) * symp_gain
-                    + body_mode_fb * self.profile.strings[s].bridge_admittance;
+                let symp_drive = self.bridge.drive(s, symp_gain, body_push, self.profile.strings[s].bridge_admittance);
                 #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
                 let (bf, bx, tap) = self.strings[s].process_sample_with_vib(
                     symp_drive,
@@ -978,79 +825,16 @@ impl GuitarEngine {
                     &gp,
                     &mut self.rng,
                 );
-                self.last_string_lp[s] =
-                    sanitize((1.0 - symp_lp_a) * bf + symp_lp_a * self.last_string_lp[s]);
+                self.bridge.collect(s, bf);
                 bridge_sum += bf;
                 bridge_x_sum += bx;
                 bridge_tilt += bf * STRING_PAN[s];
                 tap_sum += tap;
             }
-            self.last_bridge_raw = sanitize(bridge_sum);
-            // Band-limited (65 Hz HPF .. 1750 Hz LPF) wooden bridge bus for musical harmonic sympathy
-            let raw_symp_bus = self.last_string_lp[0]
-                + self.last_string_lp[1]
-                + self.last_string_lp[2]
-                + self.last_string_lp[3]
-                + self.last_string_lp[4]
-                + self.last_string_lp[5];
-            self.symp_hp_state = sanitize((1.0 - symp_hp_a) * raw_symp_bus + symp_hp_a * self.symp_hp_state);
-            self.last_bridge_bus = sanitize(raw_symp_bus - self.symp_hp_state);
+            self.bridge.finish(bridge_sum);
 
             let (bl, br) = self.body.process_sample_full(bridge_sum, bridge_x_sum, bridge_tilt, tap_sum);
-            self.gain_smooth += (target_gain - self.gain_smooth) * gain_alpha;
-
-            // DAW-calibrated studio drive (matches standard VSTi loudness with ample linear headroom)
-            let drive = self.gain_smooth * 0.84;
-            let dl = sanitize(bl * drive);
-            let dr = sanitize(br * drive);
-
-            // 130 Hz sidechain HPF (68% HPF + 32% fullband) prevents low E2/A0 boom from pumping treble sparkle
-            self.sc_hp_l = sanitize((1.0 - sc_hp_a) * dl + sc_hp_a * self.sc_hp_l);
-            self.sc_hp_r = sanitize((1.0 - sc_hp_a) * dr + sc_hp_a * self.sc_hp_r);
-            let scl = dl - 0.68 * self.sc_hp_l;
-            let scr = dr - 0.68 * self.sc_hp_r;
-
-            // Stereo-linked max-channel true-RMS energy integration (catches panned treble & bass peaks equally!)
-            let inst_sq = (scl * scl).max(scr * scr);
-            self.rms_sq_env = sanitize(self.rms_sq_env + (inst_sq - self.rms_sq_env) * rms_alpha);
-
-            // Gentle optical gain curve computed smoothly in power domain (no sqrt/log needed)
-            let target_comp_g = if self.rms_sq_env > RMS_THRESH_SQ {
-                let ratio = self.rms_sq_env / RMS_THRESH_SQ;
-                1.0 / (1.0 + 0.32 * (ratio - 1.0))
-            } else {
-                1.0
-            };
-            let target_comp_g = clamp(target_comp_g, 0.45, 1.0);
-            let g_rate = if target_comp_g < self.comp_gain_smooth {
-                gain_att
-            } else {
-                gain_rel
-            };
-            self.comp_gain_smooth += (target_comp_g - self.comp_gain_smooth) * g_rate;
-
-            let makeup = self.comp_gain_smooth * 1.15;
-            let ml = sanitize(dl * makeup);
-            let mr = sanitize(dr * makeup);
-
-            // Transparent peak-hold envelope + single-stage 0.12 ms attack / 180 ms slow-release leveler:
-            // Eliminates 2-stage attack lag so ff 6-string strum transients NEVER slam into soft_ceil!
-            let inst_pk = abs_f32(ml).max(abs_f32(mr));
-            if inst_pk > self.peak_env {
-                self.peak_env = inst_pk;
-            } else {
-                self.peak_env = sanitize(self.peak_env + (inst_pk - self.peak_env) * peak_rel);
-            }
-            let target_pk_g = if self.peak_env > PEAK_THRESH {
-                clamp(PEAK_THRESH / self.peak_env, 0.35, 1.0)
-            } else {
-                1.0
-            };
-            let pg_rate = if target_pk_g < self.peak_gain_smooth { peak_att } else { peak_rel };
-            self.peak_gain_smooth += (target_pk_g - self.peak_gain_smooth) * pg_rate;
-
-            out_l[i] = soft_ceil(sanitize(ml * self.peak_gain_smooth));
-            out_r[i] = soft_ceil(sanitize(mr * self.peak_gain_smooth));
+            (out_l[i], out_r[i]) = self.leveler.process(bl, br, target_gain);
         }
     }
 }
@@ -1058,6 +842,7 @@ impl GuitarEngine {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use plucked_string_core::math;
     use crate::generated_profiles::{
         PROFILE_NYLON_CLASSICAL, PROFILE_STEEL_BRIGHT_PICK, PROFILE_STEEL_FINGERSTYLE,
     };
@@ -1512,12 +1297,12 @@ mod tests {
         let goertzel_mag = |freq_hz: f32, start: usize, end: usize| -> f32 {
             let mut re = 0.0f32;
             let mut im = 0.0f32;
-            let w = crate::math::TWO_PI * freq_hz / 48_000.0;
+            let w = math::TWO_PI * freq_hz / 48_000.0;
             for i in start..end {
                 let x = 0.5 * (l[i] + r[i]);
                 let ph = w * ((i - start) as f32);
-                re += x * crate::math::cos_f32(ph);
-                im += x * crate::math::sin_f32(ph);
+                re += x * math::cos_f32(ph);
+                im += x * math::sin_f32(ph);
             }
             (re * re + im * im).sqrt() / ((end - start) as f32)
         };
@@ -2674,7 +2459,7 @@ mod tests {
         let ir_mh = body_ir_by_profile_and_wood(1, BodyWood::Mahogany);
         assert_eq!(ir_rw.left.len(), 6144);
         assert_eq!(ir_mh.left.len(), 6144);
-        let tail_energy = |ir: &generated_body_irs::BodyIrData, start: usize, end: usize| -> f32 {
+        let tail_energy = |ir: &plucked_string_core::body_convolver::BodyIrData, start: usize, end: usize| -> f32 {
             (start..end)
                 .map(|i| {
                     let l = ir.left[i] as f32 * ir.scale;
@@ -2946,10 +2731,10 @@ mod tests {
             // Goertzel energy at open A2 (110 Hz) right after release (0..18 ms) should be measurable & clean
             let mut re = 0.0f32;
             let mut im = 0.0f32;
-            let w = crate::math::TWO_PI * 110.0 / sr;
+            let w = math::TWO_PI * 110.0 / sr;
             for i in 0..864 {
-                re += l2[i] * crate::math::cos_f32(w * i as f32);
-                im += l2[i] * crate::math::sin_f32(w * i as f32);
+                re += l2[i] * math::cos_f32(w * i as f32);
+                im += l2[i] * math::sin_f32(w * i as f32);
             }
             let open_mag = (re * re + im * im).sqrt() / 864.0;
             assert!(

@@ -7,10 +7,10 @@ use core::panic::PanicInfo;
 use core::ptr;
 use core::slice;
 
-use guitar_phys_core::generated_profiles::{profile_by_id, PROFILE_STEEL_DREADNOUGHT};
-use guitar_phys_core::math::{exp_f32, ln_f32};
-use guitar_phys_core::string_wg::{Articulation, PickDirection};
-use guitar_phys_core::{GuitarEngine, GuitarEvent, GuitarParamId};
+use acoustic_guitar_core::generated_profiles::{profile_by_id, PROFILE_STEEL_DREADNOUGHT};
+use plucked_string_core::math::{exp_f32, ln_f32};
+use plucked_string_core::string_wg::{Articulation, PickDirection};
+use acoustic_guitar_core::{GuitarEngine, GuitarEvent, GuitarParamId};
 use soraoto_plugin_abi::abi::{
     LifecycleState, SoraotoAudioBusBufferV1, SoraotoParameterPointV1, SoraotoProcessBlockV1,
     SoraotoRealtimeEventV1, SORAOTO_ABI_VERSION, SORAOTO_CONTROL_CONFIGURE,

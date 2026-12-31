@@ -1,6 +1,6 @@
+//! What a string, its excitation and its bridge are made of. The values belong to the crates of the instruments.
+
 pub const STRING_COUNT: usize = 6;
-pub const BODY_MODE_COUNT: usize = 24;
-pub const BODY_SIMD_GROUPS: usize = BODY_MODE_COUNT / 4;
 
 /// Back & side tonewood material selection (ABI parameter ID 36: `body_wood`).
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -79,23 +79,4 @@ pub struct BridgeProfile {
     pub body_drive_gain: f32,
     pub residual_lpf_hz: f32,
     pub residual_gain: f32,
-}
-
-#[derive(Copy, Clone, Debug)]
-pub struct BodyProfile {
-    pub mode_freq_hz: [f32; BODY_MODE_COUNT],
-    pub mode_q: [f32; BODY_MODE_COUNT],
-    pub mode_gain: [f32; BODY_MODE_COUNT],
-    pub mode_pan: [f32; BODY_MODE_COUNT],
-    pub hole_mic_weight: [f32; BODY_MODE_COUNT],
-    pub neck_mic_weight: [f32; BODY_MODE_COUNT],
-}
-
-#[derive(Copy, Clone, Debug)]
-pub struct GuitarProfile {
-    pub id: u32,
-    pub strings: [StringProfile; STRING_COUNT],
-    pub excitation: ExcitationProfile,
-    pub bridge: BridgeProfile,
-    pub body: BodyProfile,
 }
