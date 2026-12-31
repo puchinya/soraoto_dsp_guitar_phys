@@ -2,6 +2,7 @@ mod acoustic_bass;
 mod bass;
 mod electric;
 mod song_guitardsl;
+mod upright_bass;
 
 use std::fs::{self, File};
 use std::io::{BufWriter, Write};
@@ -1632,6 +1633,11 @@ fn main() {
 
     if args.iter().any(|a| a == "--acoustic-bass") {
         acoustic_bass::render_all(out_dir);
+        return;
+    }
+
+    if args.iter().any(|a| a == "--upright-bass") {
+        upright_bass::render_all(out_dir);
         return;
     }
 

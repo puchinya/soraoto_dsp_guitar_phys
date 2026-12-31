@@ -1,6 +1,6 @@
 //! Level control at the output of an instrument.
 
-use crate::math::{abs_f32, clamp, exp_f32, one_pole_coeff, sanitize, tanh_f32};
+use crate::math::{abs_f32, clamp, exp2_f32, exp_f32, one_pole_coeff, sanitize, tanh_f32, TWO_PI};
 use crate::simd::F32x4;
 
 /// RMS threshold = 0.095 (-20.4 dBFS RMS -> gentle musical optical glue for DAW-ready loudness)
@@ -22,6 +22,29 @@ pub fn soft_ceil(x: f32) -> f32 {
     } else {
         let mag = SOFT_KNEE_T + SOFT_KNEE_SPAN * tanh_f32((ax - SOFT_KNEE_T) / SOFT_KNEE_SPAN);
         if x < 0.0 { -mag } else { mag }
+    }
+}
+
+/// A stereo shelf of the first order around 1.8 kHz for the tone of an instrument.
+#[derive(Copy, Clone, Debug, Default)]
+pub struct Shelf {
+    gain: f32,
+    rate: f32,
+    pub state: [f32; 2],
+}
+
+impl Shelf {
+    /// `tone` 1 is 12 dB more highs, -1 is 12 dB less.
+    pub fn set(&mut self, tone: f32, sample_rate: f32) {
+        self.gain = exp2_f32(12.0 / 6.0206 * tone) - 1.0;
+        self.rate = 1.0 - exp_f32(-TWO_PI * 1800.0 / sample_rate);
+    }
+
+    #[inline(always)]
+    pub fn process(&mut self, side: usize, x: f32) -> f32 {
+        let s = &mut self.state[side];
+        *s += (x - *s) * self.rate + 1e-20;
+        x + self.gain * (x - *s)
     }
 }
 

@@ -39,6 +39,7 @@ dependencies = [
  "electric-bass-core",
  "electric-guitar-core",
  "plucked-string-core",
+ "upright-bass-core",
 ]
 
 [[package]]
@@ -57,3 +58,10 @@ version = "1.0.1"
 [[package]]
 name = "soraoto-plugin-abi"
 version = "1.0.1"
+
+[[package]]
+name = "upright-bass-core"
+version = "1.0.1"
+dependencies = [
+ "plucked-string-core",
+]

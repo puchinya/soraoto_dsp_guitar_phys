@@ -5,7 +5,7 @@
 pub mod profile;
 
 use plucked_string_core::allocator::StringAllocator;
-use plucked_string_core::dynamics::soft_ceil;
+use plucked_string_core::dynamics::{soft_ceil, Shelf};
 use plucked_string_core::event::PlayEvent;
 use plucked_string_core::math::{clamp, exp2_f32, exp_f32, floor_f32, midi_to_hz, Rng, TWO_PI};
 use plucked_string_core::player::{Hands, Note, StringPlayer};
@@ -92,28 +92,6 @@ impl AcousticBassParamId {
             Self::VibratoRate => (0.1, 12.0, 4.8),
             Self::VibratoDepth => (0.0, 100.0, 20.0),
         }
-    }
-}
-
-/// A shelf of the first order around 1.8 kHz for the tone, on both sides.
-#[derive(Copy, Clone, Default)]
-struct Shelf {
-    gain: f32,
-    rate: f32,
-    state: [f32; 2],
-}
-
-impl Shelf {
-    fn set(&mut self, tone: f32, sample_rate: f32) {
-        self.gain = exp2_f32(12.0 / 6.0206 * tone) - 1.0;
-        self.rate = 1.0 - exp_f32(-TWO_PI * 1800.0 / sample_rate);
-    }
-
-    #[inline(always)]
-    fn process(&mut self, side: usize, x: f32) -> f32 {
-        let s = &mut self.state[side];
-        *s += (x - *s) * self.rate + 1e-20;
-        x + self.gain * (x - *s)
     }
 }
 
@@ -273,6 +251,7 @@ impl AcousticBassEngine {
             longest_pull_s: 0.008,
             // Over the last fret.
             slap_m: 0.285 * SCALE_M,
+            slap_pulls: false,
             // Softer than on an electric bass: the top answers the thumb more than a pickup does.
             slap_speed: 1.45,
             pop_n: 3.8,
@@ -324,7 +303,7 @@ impl AcousticBassEngine {
                     }
                 };
                 // The body gives way and pulls the notes near its resonances off pitch. The player tunes that away.
-                let body = self.body.detuning(&self.sound_box(), midi_to_hz(wanted), self.players[s].string.impedance());
+                let body = self.body.detuning(&self.sound_box(), midi_to_hz(wanted), self.players[s].string.impedance(), true);
                 let note = Note { event_id, pitch: pitch_semitones - body, stop: fret as f32, velocity, articulation, direction: pick_direction, harmonic_node };
                 let hands = self.hands();
                 self.players[s].start(&note, &hands, &mut self.rng);
@@ -540,7 +519,7 @@ mod tests {
             assert!(d > 0.01, "{id:?} {v}: {d}");
         }
         assert!(high(&sound(&[(P::Tone, -1.0)])) < 0.6 * high(&plain));
-// Tape is darker once the pluck is over.
+        // Tape is darker once the pluck is over.
         let late = |x: &[f32]| high(&x[12_000..]);
         assert!(late(&sound(&[(P::Strings, 1.0)])) < 0.85 * late(&plain), "{} {}", late(&sound(&[(P::Strings, 1.0)])), late(&plain));
     }

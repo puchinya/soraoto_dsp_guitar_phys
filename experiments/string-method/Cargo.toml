@@ -11,6 +11,7 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+upright-bass-core = { path = "../../crates/upright-bass-core" }
 acoustic-bass-core = { path = "../../crates/acoustic-bass-core" }
 electric-bass-core = { path = "../../crates/electric-bass-core" }
 electric-guitar-core = { path = "../../crates/electric-guitar-core" }

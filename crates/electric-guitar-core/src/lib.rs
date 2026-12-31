@@ -240,6 +240,7 @@ impl ElectricGuitarEngine {
             longest_pull_s: 0.005,
             // Over the last fret.
             slap_m: 0.28 * self.profile.scale_m,
+            slap_pulls: false,
             slap_speed: 3.0,
             pop_n: 5.0,
             pick_hardness: self.get(P::PickHardness),

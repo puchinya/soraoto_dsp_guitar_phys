@@ -20,6 +20,9 @@ pub struct Hands {
     pub longest_pull_s: f32,
     /// Where the thumb slaps and a finger pops, from the bridge.
     pub slap_m: f32,
+    /// On an upright bass a slap pulls the string off and lets it snap back on the board, and a brush is the palm that beats the strings
+    /// down on it.
+    pub slap_pulls: bool,
     /// Speed of the hardest slap in m/s and force of the hardest pop in newtons.
     pub slap_speed: f32,
     pub pop_n: f32,
@@ -296,15 +299,21 @@ impl<const LEN: usize> StringPlayer<LEN> {
             return;
         }
         self.tune();
-        if n.articulation == Articulation::Slap {
+        let (palm, pulled) = (h.slap_pulls && n.articulation == Articulation::Brush, h.slap_pulls && n.articulation == Articulation::Slap);
+        if palm || (n.articulation == Articulation::Slap && !pulled) {
             // The side of the thumb with the weight of the hand behind it.
             self.stroke.on = false;
             self.thumb = Hammer { mass_kg: 0.016, stiffness: 1.6e5, speed: -h.slap_speed * (0.10 + 0.90 * vel), depth_m: 0.0 };
             self.thumb_m = h.slap_m.min(0.47 * length);
             self.thumb_left = self.samples(0.030) as u32;
+            if palm {
+                // It stays there.
+                self.node = Touch { distance_m: self.thumb_m, grip: 0.4 };
+                self.node_left = u32::MAX;
+            }
             return;
         }
-        if n.articulation == Articulation::Pop {
+        if n.articulation == Articulation::Pop || pulled {
             let force = h.pop_n * (0.08 + 0.92 * vel);
             self.stroke = Stroke {
                 force: [force, 0.25 * force],
@@ -506,7 +515,7 @@ mod tests {
 
     const SR: f32 = 48_000.0;
     const HANDS: Hands = Hands {
-        force_n: 1.6, pluck_m: 0.09, longest_pull_s: 0.005, slap_m: 0.18, slap_speed: 3.0, pop_n: 5.0, pick_hardness: 0.6, pick_noise: 0.0, finger_mix: 0.0, fingertip: 1.0, palm_mute: 0.7, palm_mute_always: 0.0,
+        force_n: 1.6, pluck_m: 0.09, longest_pull_s: 0.005, slap_m: 0.18, slap_pulls: false, slap_speed: 3.0, pop_n: 5.0, pick_hardness: 0.6, pick_noise: 0.0, finger_mix: 0.0, fingertip: 1.0, palm_mute: 0.7, palm_mute_always: 0.0,
         let_ring: 0.0, vibrato_hz: 5.0, vibrato_cents: 20.0, tuning_drift_cents: 0.0, squeak: 0.3, idle_mute: 1.0,
     };
 

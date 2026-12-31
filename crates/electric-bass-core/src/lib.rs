@@ -290,6 +290,7 @@ impl ElectricBassEngine {
             longest_pull_s: 0.008,
             // Over the last fret.
             slap_m: 0.285 * self.profile.scale_m,
+            slap_pulls: false,
             slap_speed: 2.0,
             pop_n: 4.6,
             pick_hardness: self.get(P::PickHardness),
