@@ -25,6 +25,8 @@ flowchart TD
     UKULELE --> CLI
     PARTS --> MANDOLIN["crates/mandolin-core\n(#![no_std], マンドリンの DSP エンジン)"]
     MANDOLIN --> CLI
+    PARTS --> TWELVE["crates/twelve-string-core\n(#![no_std], 12弦ギターの DSP エンジン)"]
+    TWELVE --> CLI
     ABASS --> CLI
     CORE --> WASM
     CORE --> CLI["crates/guitar-phys-cli\n(48 kHz WAV & .guitardsl レンダラ)"]
@@ -42,6 +44,7 @@ flowchart TD
 | `crates/upright-bass-core` | `#![no_std]` | ABI 非依存のピチカートのウッドベース（`UprightBassEngine`）。弦、傾く駒、胴を同時に解き、左右の音を出す。仕様は [ウッドベース仕様書](../specs/upright-bass-spec.md) |
 | `crates/ukulele-core` | `#![no_std]` | ABI 非依存のウクレレ（`UkuleleEngine`）。弦の値を太さと材料から求め、弦と胴を同時に解き、左右の音を出す。仕様は [ウクレレ仕様書](../specs/ukulele-spec.md) |
 | `crates/mandolin-core` | `#![no_std]` | ABI 非依存のマンドリン（`MandolinEngine`）。複弦 4 組と胴を同時に解き、左右の音を出す。仕様は [マンドリン仕様書](../specs/mandolin-spec.md) |
+| `crates/twelve-string-core` | `#![no_std]` | ABI 非依存の 12 弦ギター（`TwelveStringEngine`）。オクターブと同音の複弦 6 組と胴を同時に解き、左右の音を出す。仕様は [12弦ギター仕様書](../specs/twelve-string-spec.md) |
 | `crates/guitar-phys-wasm` | `#![no_std]` `cdylib` | ゼロインポート Core Wasm プラグイン。14 個の `soraoto_plugin_*` エクスポートと 1 MiB 固定アリーナを提供 |
 | `crates/guitar-phys-cli` | `std` | ネイティブ 48 kHz 16-bit（TPDF ディザ付き）ステレオ WAV レンダラ＆`.guitardsl` デュオ再生 |
 | `tools/` | Python 3 | メタデータ・CBOR・Rust プロファイル生成、8 本の 6144-tap Body IR 合成、WASM セクション埋込、9 カテゴリ WAV 監査 |

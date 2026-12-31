@@ -3,6 +3,7 @@
 pub mod acoustic_bass;
 mod ukulele;
 mod mandolin;
+mod twelve_string;
 mod upright_bass;
 pub mod bass;
 pub mod electric;

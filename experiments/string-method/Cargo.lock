@@ -43,8 +43,16 @@ dependencies = [
  "electric-guitar-core",
  "mandolin-core",
  "plucked-string-core",
+ "twelve-string-core",
  "ukulele-core",
  "upright-bass-core",
+]
+
+[[package]]
+name = "twelve-string-core"
+version = "1.0.1"
+dependencies = [
+ "plucked-string-core",
 ]
 
 [[package]]

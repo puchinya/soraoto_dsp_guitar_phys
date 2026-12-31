@@ -16,6 +16,7 @@
 | [docs/specs/upright-bass-spec.md](specs/upright-bass-spec.md) | **ウッドベース仕様書** | 駒と胴のモデル、奏法、2機種、全20パラメータ、負荷、デモ |
 | [docs/specs/ukulele-spec.md](specs/ukulele-spec.md) | **ウクレレ仕様書** | ナイロン弦と胴のモデル、奏法、3機種、全20パラメータ、負荷、デモ |
 | [docs/specs/mandolin-spec.md](specs/mandolin-spec.md) | **マンドリン仕様書** | 複弦と胴のモデル、トレモロ、3機種、全23パラメータ、負荷、デモ |
+| [docs/specs/twelve-string-spec.md](specs/twelve-string-spec.md) | **12弦ギター仕様書** | オクターブの複弦、カポ、3機種、全25パラメータ、負荷、デモ |
 | [docs/design/dsp-architecture.md](design/dsp-architecture.md) | **実装・最適化設計書（Implementation Design）** | クレート責務分離、`#![no_std]` ゼロヒープ固定メモリ設計、WASM ABI 1.0 ライフサイクルと LIFO アリーナ、WASM `simd128` 最適化・キャッシュ戦略、メタデータ＆Body IR 生成パイプライン |
 | [docs/design/string-method.md](design/string-method.md) | **弦の計算方式の決定記録** | 新しい楽器の弦に使う方式の比較(負荷・基準との差・安定性)と選んだ理由 |
 

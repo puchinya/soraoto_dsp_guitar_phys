@@ -29,6 +29,8 @@ pub struct Course<const LEN: usize, const N: usize> {
     pub players: [StringPlayer<LEN>; N],
     /// What each string sounds above the pitch of the note, in semitones.
     pub offset: [f32; N],
+    /// How hard the hand meets each string, as a part of the velocity.
+    pub level: [f32; N],
     note: Note,
     stroke: Stroke,
     /// Samples until a string is met, the stroke comes back and the hand stops the strings: 0 for not.
@@ -52,6 +54,7 @@ impl<const LEN: usize, const N: usize> Course<LEN, N> {
         Self {
             players: core::array::from_fn(|_| StringPlayer::new(spec, roughness)),
             offset: [0.0; N],
+            level: [1.0; N],
             note: SILENCE,
             stroke: Stroke { gap: 0.0, keep: 0.0, again: 0.0, stop: 0.0 },
             wait: [0; N],
@@ -120,6 +123,7 @@ impl<const LEN: usize, const N: usize> Course<LEN, N> {
     fn play(&mut self, string: usize, place: usize, h: &Hands, rng: &mut Rng) {
         let mut n = self.note;
         n.pitch += self.offset[string];
+        n.velocity *= self.level[string];
         for _ in 0..place {
             n.velocity *= self.stroke.keep;
         }
