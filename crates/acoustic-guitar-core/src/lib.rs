@@ -19,7 +19,7 @@ use plucked_string_core::math::{simd::sin_f32x4, TWO_PI};
 use core::arch::wasm32::{f32x4, f32x4_extract_lane, f32x4_mul, f32x4_splat};
 use plucked_string_core::profile::{BodyWood, StringMaterial};
 use profile::{GuitarProfile, STRING_COUNT};
-use plucked_string_core::string_wg::{Articulation, GlobalStringParams, PhysicalString, PickDirection, PluckParams};
+use plucked_string_core::string_wg::{GlobalStringParams, PhysicalString, PluckParams};
 use plucked_string_core::strum::StrumParams;
 
 /// Standard open-string MIDI pitches ordered from String 1 (high) to String 6 (low).
@@ -143,51 +143,7 @@ impl GuitarParamId {
     }
 }
 
-/// ABI-independent physical guitar events.
-/// Designed so both `guitar-phys-wasm` and a future Rust `SuperSynth` can drive `GuitarEngine`.
-#[derive(Copy, Clone, Debug)]
-pub enum GuitarEvent {
-    NoteOn {
-        event_id: u64,
-        pitch_semitones: f32,
-        velocity: f32,
-        articulation: Articulation,
-        /// Optional explicit physical string (1..=6). `None` delegates to deterministic allocator.
-        string: Option<u8>,
-        /// Optional explicit relative fret (0..=24). `None` is derived from pitch and open string.
-        fret: Option<i32>,
-        pick_direction: PickDirection,
-        harmonic_node: i32,
-    },
-    NoteOff {
-        event_id: u64,
-        release_velocity: f32,
-    },
-    PitchBend {
-        event_id: u64,
-        semitones: f32,
-    },
-    Pressure {
-        event_id: u64,
-        value: f32,
-    },
-    Timbre {
-        event_id: u64,
-        value: f32,
-    },
-    Brightness {
-        event_id: u64,
-        value: f32,
-    },
-    Vibrato {
-        event_id: u64,
-        depth_norm: f32,
-    },
-    ControllerPalmMute(f32),
-    ControllerLetRing(f32),
-    ControllerDamper(f32),
-    ControllerPickPosition(f32),
-}
+pub use plucked_string_core::event::PlayEvent as GuitarEvent;
 
 #[derive(Copy, Clone, Debug)]
 struct EngineParameters {
@@ -842,6 +798,7 @@ impl GuitarEngine {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use plucked_string_core::string_wg::{Articulation, PickDirection};
     use plucked_string_core::math;
     use crate::generated_profiles::{
         PROFILE_NYLON_CLASSICAL, PROFILE_STEEL_BRIGHT_PICK, PROFILE_STEEL_FINGERSTYLE,

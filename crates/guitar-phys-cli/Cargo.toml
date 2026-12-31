@@ -6,4 +6,5 @@ license.workspace = true
 
 [dependencies]
 acoustic-guitar-core = { path = "../acoustic-guitar-core" }
+electric-guitar-core = { path = "../electric-guitar-core" }
 plucked-string-core = { path = "../plucked-string-core" }

@@ -13,8 +13,9 @@ const SOFT_KNEE_T: f32 = 0.82;
 const SOFT_KNEE_CEIL: f32 = 0.96;
 const SOFT_KNEE_SPAN: f32 = SOFT_KNEE_CEIL - SOFT_KNEE_T;
 
+/// Leaves everything up to 0.82 as it is and stays below 0.96.
 #[inline]
-fn soft_ceil(x: f32) -> f32 {
+pub fn soft_ceil(x: f32) -> f32 {
     let ax = abs_f32(x);
     if ax <= SOFT_KNEE_T {
         x

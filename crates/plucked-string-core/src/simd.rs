@@ -33,6 +33,22 @@ mod imp {
         /// `[self[2], self[3], other[2], other[3]]`
         #[inline(always)]
         pub fn high_halves(self, other: Self) -> Self { Self(i32x4_shuffle::<2, 3, 6, 7>(self.0, other.0)) }
+        /// `(self[0] + self[1]) + (self[2] + self[3])`
+        #[inline(always)]
+        pub fn sum(self) -> f32 {
+            let v = f32x4_add(self.0, i32x4_shuffle::<1, 0, 3, 2>(self.0, self.0));
+            f32x4_extract_lane::<0>(v) + f32x4_extract_lane::<2>(v)
+        }
+        /// The sums of both, as [`sum`](Self::sum) gives them, in the first two lanes; 0 in the others.
+        #[inline(always)]
+        pub fn sums(self, o: Self) -> Self {
+            let v = f32x4_add(i32x4_shuffle::<0, 2, 4, 6>(self.0, o.0), i32x4_shuffle::<1, 3, 5, 7>(self.0, o.0));
+            let zero = f32x4_splat(0.0);
+            Self(f32x4_add(i32x4_shuffle::<0, 2, 4, 5>(v, zero), i32x4_shuffle::<1, 3, 4, 5>(v, zero)))
+        }
+        /// The first two lanes.
+        #[inline(always)]
+        pub fn first_two(self) -> [f32; 2] { [f32x4_extract_lane::<0>(self.0), f32x4_extract_lane::<1>(self.0)] }
         /// `self + b * c`, rounded twice.
         #[inline(always)]
         pub fn add_mul(self, b: Self, c: Self) -> Self { Self(f32x4_add(self.0, f32x4_mul(b.0, c.0))) }
@@ -45,6 +61,7 @@ mod imp {
     impl core::ops::Add for F32x4 { type Output = Self; #[inline(always)] fn add(self, o: Self) -> Self { Self(f32x4_add(self.0, o.0)) } }
     impl core::ops::Sub for F32x4 { type Output = Self; #[inline(always)] fn sub(self, o: Self) -> Self { Self(f32x4_sub(self.0, o.0)) } }
     impl core::ops::Mul for F32x4 { type Output = Self; #[inline(always)] fn mul(self, o: Self) -> Self { Self(f32x4_mul(self.0, o.0)) } }
+    impl core::ops::Div for F32x4 { type Output = Self; #[inline(always)] fn div(self, o: Self) -> Self { Self(f32x4_div(self.0, o.0)) } }
 }
 
 #[cfg(not(all(target_arch = "wasm32", target_feature = "simd128")))]
@@ -75,6 +92,15 @@ mod imp {
         /// `[self[2], self[3], other[2], other[3]]`
         #[inline(always)]
         pub fn high_halves(self, o: Self) -> Self { Self([self.0[2], self.0[3], o.0[2], o.0[3]]) }
+        /// `(self[0] + self[1]) + (self[2] + self[3])`
+        #[inline(always)]
+        pub fn sum(self) -> f32 { (self.0[0] + self.0[1]) + (self.0[2] + self.0[3]) }
+        /// The sums of both, as [`sum`](Self::sum) gives them, in the first two lanes; 0 in the others.
+        #[inline(always)]
+        pub fn sums(self, o: Self) -> Self { Self([self.sum(), o.sum(), 0.0, 0.0]) }
+        /// The first two lanes.
+        #[inline(always)]
+        pub fn first_two(self) -> [f32; 2] { [self.0[0], self.0[1]] }
         /// `self + b * c`, rounded twice.
         #[inline(always)]
         pub fn add_mul(self, b: Self, c: Self) -> Self { self + b * c }
@@ -87,14 +113,7 @@ mod imp {
     impl core::ops::Add for F32x4 { type Output = Self; #[inline(always)] fn add(self, o: Self) -> Self { self.zip(o, |a, b| a + b) } }
     impl core::ops::Sub for F32x4 { type Output = Self; #[inline(always)] fn sub(self, o: Self) -> Self { self.zip(o, |a, b| a - b) } }
     impl core::ops::Mul for F32x4 { type Output = Self; #[inline(always)] fn mul(self, o: Self) -> Self { self.zip(o, |a, b| a * b) } }
+    impl core::ops::Div for F32x4 { type Output = Self; #[inline(always)] fn div(self, o: Self) -> Self { self.zip(o, |a, b| a / b) } }
 }
 
 pub use imp::F32x4;
-
-impl F32x4 {
-    #[inline(always)]
-    pub fn sum(self) -> f32 {
-        let v = self.to_array();
-        (v[0] + v[1]) + (v[2] + v[3])
-    }
-}

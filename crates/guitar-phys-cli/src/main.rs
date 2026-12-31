@@ -1,3 +1,4 @@
+mod electric;
 mod song_guitardsl;
 
 use std::fs::{self, File};
@@ -231,11 +232,21 @@ impl Timeline {
         setup: impl FnOnce(&mut GuitarEngine),
         total_sec: f32,
     ) -> (Vec<f32>, Vec<f32>) {
-        self.events.sort_by_key(|e| e.sample);
         let mut engine = GuitarEngine::new(profile);
         engine.prepare(SAMPLE_RATE, BLOCK_SIZE);
         setup(&mut engine);
+        self.play(&mut engine, total_sec, GuitarEngine::handle_event, GuitarEngine::process_block)
+    }
 
+    /// Plays the events on any engine.
+    pub(crate) fn play<E>(
+        &mut self,
+        engine: &mut E,
+        total_sec: f32,
+        event: fn(&mut E, GuitarEvent),
+        process: fn(&mut E, &mut [f32], &mut [f32]),
+    ) -> (Vec<f32>, Vec<f32>) {
+        self.events.sort_by_key(|e| e.sample);
         let total_samples = Self::sec_to_sample(total_sec);
         let mut out_l = vec![0.0f32; total_samples];
         let mut out_r = vec![0.0f32; total_samples];
@@ -244,7 +255,7 @@ impl Timeline {
         let mut pos = 0usize;
         while pos < total_samples {
             while ei < self.events.len() && self.events[ei].sample <= pos {
-                engine.handle_event(self.events[ei].event);
+                event(engine, self.events[ei].event);
                 ei += 1;
             }
             let next_ev = if ei < self.events.len() {
@@ -253,7 +264,7 @@ impl Timeline {
                 total_samples
             };
             let seg_end = next_ev.min(pos + BLOCK_SIZE).min(total_samples).max(pos + 1);
-            engine.process_block(&mut out_l[pos..seg_end], &mut out_r[pos..seg_end]);
+            process(engine, &mut out_l[pos..seg_end], &mut out_r[pos..seg_end]);
             pos = seg_end;
         }
         (out_l, out_r)
@@ -1608,6 +1619,11 @@ fn main() {
 
     if args.iter().any(|a| a == "--only-11") {
         render_11_wood_and_string_comparison(out_dir, strum_params);
+        return;
+    }
+
+    if args.iter().any(|a| a == "--electric") {
+        electric::render_all(out_dir);
         return;
     }
 

@@ -4,10 +4,14 @@
 
 pub mod allocator;
 pub mod body_convolver;
+pub mod body_modes;
 pub mod bridge;
 pub mod dynamics;
+pub mod event;
 pub mod fretted_string;
 pub mod math;
+pub mod pickup;
+pub mod player;
 pub mod profile;
 pub mod simd;
 pub mod string_wg;

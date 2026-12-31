@@ -75,6 +75,16 @@ pub struct Push {
     pub distance_m: f32,
     /// Speed of the bridge in m/s, moved by the other strings and the body.
     pub bridge_speed: [f32; 2],
+    /// Soft things that rest on the string: the pick or finger before it lets go, a hand that mutes, a finger on a node.
+    pub touch: [Touch; 2],
+}
+
+/// Something soft on the string at one point. It only takes energy: a damper, solved together with the string.
+#[derive(Copy, Clone, Debug, Default)]
+pub struct Touch {
+    pub distance_m: f32,
+    /// 0 for no contact; 0.5 swallows as much of the passing waves as one point can; 1 holds the string still there.
+    pub grip: f32,
 }
 
 #[derive(Copy, Clone)]
@@ -82,7 +92,10 @@ struct Contact {
     /// Samples since the wave left the filters at the nut, on its way to the bridge and on its way back.
     out: u32,
     back: u32,
+    /// Room under the string at rest: now, and where it belongs. They differ after the string was stopped elsewhere, until it has
+    /// risen: a fret that comes nearer must not find the string inside itself, which would be energy from nothing.
     clearance: f32,
+    nominal: f32,
     height: f32,
     /// Which fret, or which point of a smooth fingerboard.
     number: i32,
@@ -127,15 +140,17 @@ pub struct FrettedString<const LEN: usize> {
     gain: f32,
     lowpass: f32,
     turn: [f32; 2],
-    lp_state: [f32; 2],
+    lp_state: [f32; 4],
     ap_state: [[f32; 4]; STAGES / 2],
-    ap_between: [f32; 2],
+    ap_between: [f32; 4],
     // Contacts
     contacts: [Contact; MAX_CONTACTS],
     contact_count: usize,
     lowest_clearance: f32,
     contacts_hold: u32,
     contacts_on: bool,
+    /// Something moved the string at a contact, so the heights must be taken from the waves again.
+    heights_stale: bool,
     contact_damping: f32,
     // Mean square of the waves
     level: f32,
@@ -163,7 +178,7 @@ impl<const LEN: usize> FrettedString<LEN> {
 
     pub const fn new(spec: FrettedStringSpec) -> Self {
         assert!(LEN.is_power_of_two() && LEN >= 64);
-        let none = Contact { out: 0, back: 0, clearance: 0.0, height: 0.0, number: 0 };
+        let none = Contact { out: 0, back: 0, clearance: 0.0, nominal: 0.0, height: 0.0, number: 0 };
         Self {
             spec,
             sample_rate: 0.0,
@@ -197,14 +212,15 @@ impl<const LEN: usize> FrettedString<LEN> {
             gain: 0.0,
             lowpass: 0.0,
             turn: [1.0, 0.0],
-            lp_state: [0.0; 2],
+            lp_state: [0.0; 4],
             ap_state: [[0.0; 4]; STAGES / 2],
-            ap_between: [0.0; 2],
+            ap_between: [0.0; 4],
             contacts: [none; MAX_CONTACTS],
             contact_count: 0,
             lowest_clearance: 0.0,
             contacts_hold: 0,
             contacts_on: false,
+            heights_stale: false,
             contact_damping: 0.0,
             level: 0.0,
             level_rate: 0.0,
@@ -235,9 +251,9 @@ impl<const LEN: usize> FrettedString<LEN> {
         self.x.fill(0.0);
         self.y_guard = [0.0; GUARD];
         self.x_guard = [0.0; GUARD];
-        self.lp_state = [0.0; 2];
+        self.lp_state = [0.0; 4];
         self.ap_state = [[0.0; 4]; STAGES / 2];
-        self.ap_between = [0.0; 2];
+        self.ap_between = [0.0; 4];
         self.level = 0.0;
         self.level_smooth = 0.0;
         self.contacts_on = false;
@@ -345,7 +361,8 @@ impl<const LEN: usize> FrettedString<LEN> {
             self.contacts_hold > 0 || reach > self.lowest_clearance
         };
         // The heights follow the speed from sample to sample. Now and then they are taken from the waves, against rounding errors.
-        if on && (!self.contacts_on || self.clock % 8192 == 0) {
+        if on && (!self.contacts_on || self.heights_stale || self.clock % 8192 == 0) {
+            self.heights_stale = false;
             for i in 0..self.contact_count {
                 self.contacts[i].height = self.height(self.contacts[i].out, self.contacts[i].back);
             }
@@ -477,18 +494,21 @@ impl<const LEN: usize> FrettedString<LEN> {
             while found < self.contact_count && before[found].number < k {
                 found += 1;
             }
+            let mut room_before = f32::MAX;
             let height = if !self.contacts_on {
                 0.0
             } else if found < self.contact_count && before[found].number == k {
                 // Its slots moved a little: take in or leave out the ones between.
                 let b = before[found];
+                room_before = b.clearance;
                 let slots = |from: u32, to: u32| (from..to).map(|d| self.y[self.pos.wrapping_sub(d as usize) & Self::MASK]).sum::<f32>();
                 let (out, back) = (out as u32, back);
                 b.height + self.dt * (slots(out + 1, b.out + 1) - slots(b.out + 1, out + 1) + slots(b.back + 1, back + 1) - slots(back + 1, b.back + 1))
             } else {
                 self.height(out as u32, back)
             };
-            self.contacts[count] = Contact { out: out as u32, back, clearance, height, number: k };
+            let now = clearance.max((-height).min(room_before));
+            self.contacts[count] = Contact { out: out as u32, back, clearance: now, nominal: clearance, height, number: k };
             self.lowest_clearance = self.lowest_clearance.min(clearance);
             last_out = out as u32;
             count += 1;
@@ -588,6 +608,9 @@ impl<const LEN: usize> FrettedString<LEN> {
                 }
             }
             self.contacts[i].height = height;
+            if c.clearance > c.nominal {
+                self.contacts[i].clearance = c.nominal.max(c.clearance.min(-height));
+            }
         }
     }
 
@@ -628,6 +651,13 @@ impl<const LEN: usize> FrettedString<LEN> {
             Self::add(&mut self.x, &mut self.x_guard, a, v[1]);
             Self::add(&mut self.x, &mut self.x_guard, b, -v[1]);
         }
+        if self.awake {
+            for t in &push.touch {
+                if t.grip > 0.0 {
+                    self.touch(t, middle);
+                }
+            }
+        }
         let arrived = self.waves(middle);
         let bridge = [arrived[0] / self.half_admittance, arrived[1] / self.half_admittance];
         let turned = self.pos.wrapping_sub(middle as usize + 1) & Self::MASK;
@@ -643,27 +673,26 @@ impl<const LEN: usize> FrettedString<LEN> {
         }
         let ry = self.pos.wrapping_sub(self.read[0]) & Self::MASK;
         let rx = self.pos.wrapping_sub(self.read[1]) & Self::MASK;
-        let vy = (Self::four(&self.y, &self.y_guard, ry) * F32x4::load(&self.lagrange[0])).sum();
-        let vx = (Self::four(&self.x, &self.x_guard, rx) * F32x4::load(&self.lagrange[1])).sum();
+        let read = (Self::four(&self.y, &self.y_guard, ry) * F32x4::load(&self.lagrange[0]))
+            .sums(Self::four(&self.x, &self.x_guard, rx) * F32x4::load(&self.lagrange[1]));
 
         // Lanes: both polarisations in the first half of the allpasses, both in the second half.
-        let lp = F32x4::new([vy, vx, 0.0, 0.0]) * F32x4::splat(1.0 - self.lowpass)
-            + F32x4::new([self.lp_state[0], self.lp_state[1], 0.0, 0.0]) * F32x4::splat(self.lowpass);
+        let lp = read * F32x4::splat(1.0 - self.lowpass)
+            + F32x4::load(&self.lp_state) * F32x4::splat(self.lowpass);
         let lp = lp.sanitize();
-        let mut v = (lp * F32x4::splat(self.gain)).low_halves(F32x4::new([self.ap_between[0], self.ap_between[1], 0.0, 0.0]));
+        let mut v = (lp * F32x4::splat(self.gain)).low_halves(F32x4::load(&self.ap_between));
         let a = F32x4::splat(self.allpass);
         for state in &mut self.ap_state {
             let out = F32x4::load(state).add_mul(a, v);
             *state = (v - a * out).sanitize().to_array();
             v = out;
         }
-        let lp = lp.to_array();
-        self.lp_state = [lp[0], lp[1]];
-        let v = v.to_array();
-        self.ap_between = [v[0], v[1]];
+        self.lp_state = lp.to_array();
+        self.ap_between = v.to_array();
         // A slow turn of the direction of the swing: a rotation, which keeps the energy.
         let [cos, sin] = self.turn;
-        let (ny, nx) = (cos * v[2] + sin * v[3], cos * v[3] - sin * v[2]);
+        let [vy, vx] = v.high_halves(v).first_two();
+        let (ny, nx) = (cos * vy + sin * vx, cos * vx - sin * vy);
         self.y[self.pos] = ny;
         self.x[self.pos] = nx;
         if self.pos < GUARD {
@@ -673,6 +702,23 @@ impl<const LEN: usize> FrettedString<LEN> {
         self.level += (0.5 * (ny * ny + nx * nx) * 2.0 - self.level) * self.level_rate;
         self.pos = (self.pos + 1) & Self::MASK;
         bridge
+    }
+
+    fn touch(&mut self, t: &Touch, middle: f32) {
+        let p = self.samples_from_bridge(t.distance_m);
+        let near = (middle - p + 0.5) as usize;
+        let a = self.pos.wrapping_sub(near) & Self::MASK;
+        let b = self.pos.wrapping_sub((middle + p + 0.5) as usize) & Self::MASK;
+        let vy = -t.grip * (self.y[a] - self.y[b]);
+        let vx = -t.grip * (self.x[a] - self.x[b]);
+        Self::add(&mut self.y, &mut self.y_guard, a, vy);
+        Self::add(&mut self.y, &mut self.y_guard, b, -vy);
+        Self::add(&mut self.x, &mut self.x_guard, a, vx);
+        Self::add(&mut self.x, &mut self.x_guard, b, -vx);
+        // The contacts looked at these slots already.
+        if self.contacts_on && self.contact_count > 0 && near <= self.contacts[self.contact_count - 1].out as usize + CHUNK {
+            self.heights_stale = true;
+        }
     }
 
     /// Both waves `delay` samples after the nut.
@@ -701,8 +747,8 @@ impl<const LEN: usize> FrettedString<LEN> {
         let first = F32x4::new([self.y[n0], self.x[n0], self.y[f0], self.x[f0]]);
         let second = F32x4::new([self.y[n1], self.x[n1], self.y[f1], self.x[f1]]);
         let (pn, pf) = (near - n as f32, far - f as f32);
-        let v = first.add_mul(second - first, F32x4::new([pn, pn, pf, pf])).to_array();
-        [v[0] - v[2], v[1] - v[3]]
+        let v = first.add_mul(second - first, F32x4::new([pn, pn, pf, pf]));
+        (v - v.high_halves(v)).first_two()
     }
 }
 
@@ -733,7 +779,7 @@ mod tests {
     fn pull(s: &FrettedString<LEN>, n: usize, newton: f32) -> Push {
         let t = n as f32 / s.sample_rate;
         let f = if t < 0.006 { newton * t / 0.006 } else { 0.0 };
-        Push { force: [f, 0.4 * f], distance_m: 0.16 * s.speaking_m, bridge_speed: [0.0; 2] }
+        Push { force: [f, 0.4 * f], distance_m: 0.16 * s.speaking_m, ..Push::default() }
     }
 
     /// Amplitude and phase of a frequency under a Hann window.
@@ -905,6 +951,52 @@ mod tests {
         assert!(level(&third, 3.0) < level(&fifth, 3.0) - 25.0);
         assert!(level(&fifth, 5.0) < level(&third, 5.0) - 25.0);
         assert!((level(&third, 1.0) - level(&fifth, 1.0) - 20.0 * (60f64.to_radians().sin() / 36f64.to_radians().sin()).log10()).abs() < 0.5);
+    }
+
+    /// Moving the finger along a string that swings widely over low frets must not make it louder.
+    #[test]
+    fn stopping_elsewhere_gives_no_energy() {
+        for (from, to) in [(3.0, 5.0), (5.0, 3.0), (1.0, 9.0), (12.0, 2.0)] {
+            for open in [40.0, 64.0] {
+                let mut sp = spec(open);
+                sp.neck = Neck { nut_height_m: 0.0003, bridge_height_m: 0.0022, loss: 0.05, ..NECK };
+                let mut s = string(sp, 48_000.0);
+                s.note(open + from, from);
+                let mut loudest = [0.0f32; 2];
+                for n in 0..24_000 {
+                    if n == 7200 {
+                        s.note(open + to, to);
+                    }
+                    s.tick(&pull(&s, n, 2.5));
+                    if n > 6000 {
+                        let part = (n > 7200) as usize;
+                        loudest[part] = loudest[part].max(s.level());
+                    }
+                }
+                assert!(loudest[1] < 1.5 * loudest[0], "{open} {from} {to}: {loudest:?}");
+            }
+        }
+    }
+
+    /// A finger on the middle leaves the partials that have a node there.
+    #[test]
+    fn a_touched_node_leaves_the_harmonic() {
+        let sr = 48_000.0;
+        let play = |grip: f32| {
+            let mut s = string(spec(45.0), sr);
+            let touch = Touch { distance_m: 0.5 * s.speaking_m, grip };
+            let out: Vec<f32> = (0..48_000)
+                .map(|n| {
+                    let mut p = pull(&s, n, 1.0);
+                    p.touch[0] = if n < 6000 { touch } else { Touch::default() };
+                    s.tick(&p)[0]
+                })
+                .collect();
+            [110.0, 220.0, 330.0, 440.0].map(|f| tone(&out[12_000..], f, sr as f64).0)
+        };
+        let (free, held) = (play(0.0), play(0.4));
+        assert!(held[0] < 0.01 * free[0] && held[2] < 0.01 * free[2], "{held:?} {free:?}");
+        assert!(held[1] > 0.7 * free[1] && held[3] > 0.7 * free[3], "{held:?} {free:?}");
     }
 
     #[test]
